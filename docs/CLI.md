@@ -66,7 +66,7 @@ Apply an entire multi-window environment idempotently in one call. `--prune` clo
 ```bash
 portus-window-cli apply -f layout.json [--prune]
 
-cat << 'EOF' | portus-window-cli apply -
+cat << 'EOF' | portus-window-cli apply -f -
 {
   "version": 1,
   "windows": [
@@ -116,7 +116,7 @@ portus-window-cli close --all
 ## DOM interaction (web windows only)
 
 ```bash
-portus-window-cli interact wsess_0123abcd... \
+portus-window-cli --timeout-ms 15000 interact wsess_0123abcd... \
   --action '{"kind":"wait_for_selector","selector":"#submit-btn"}' \
   --action '{"kind":"fill","selector":"#input","value":"Ada"}' \
   --action '{"kind":"click","selector":"#submit-btn"}' \

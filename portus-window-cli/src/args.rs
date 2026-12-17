@@ -40,9 +40,6 @@ pub struct Cli {
 pub enum Commands {
     #[command(about = "Check daemon availability and protocol version")]
     Ping,
-    #[command(
-        about = "Open a web URL or local media file in a new Portus Window, with optional initial geometry and state"
-    )]
     #[command(about = "Open multiple web or local-media windows from a JSON manifest")]
     OpenBatch {
         #[arg(
@@ -50,6 +47,9 @@ pub enum Commands {
         )]
         file: Option<PathBuf>,
     },
+    #[command(
+        about = "Open a web URL or local media file in a new Portus Window, with optional initial geometry and state"
+    )]
     Open {
         #[arg(
             help = "HTTP/HTTPS URL or local media path (PNG, JPG, MP4, WebM, WAV, FLAC, etc.; file:// URLs are rejected)"
@@ -96,7 +96,7 @@ pub enum Commands {
     },
 
     #[command(
-        about = "Apply a declarative workspace specification from a file or STDIN (e.g. cat spec.json | portus-window-cli apply -)"
+        about = "Apply a declarative workspace specification from a file or STDIN (e.g. cat spec.json | portus-window-cli apply -f -)"
     )]
     Apply {
         #[arg(

@@ -35,7 +35,7 @@ The skill file (`SKILL.md`, installed under `skills/portus-window/`) includes:
 ## Installing the skill
 
 ```bash
-./install_skill.sh
+./scripts/install_skill.sh
 ```
 
 This copies `skills/portus-window/SKILL.md` into the agent's skill directory. After that the agent can use Portus Window immediately:

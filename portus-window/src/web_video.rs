@@ -204,19 +204,37 @@ impl WebVideoAuthority {
         let shutdown = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let thread_shutdown = Arc::clone(&shutdown);
 
+        let active_connections = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let server_handle = std::thread::Builder::new()
             .name("portus-web-video".to_string())
             .spawn(move || {
+                const MAX_WEB_VIDEO_CONNECTIONS: usize = 32;
                 for stream in listener.incoming() {
                     if thread_shutdown.load(std::sync::atomic::Ordering::Relaxed) {
                         break;
                     }
                     match stream {
                         Ok(stream) => {
+                            let prev = active_connections
+                                .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                            if prev >= MAX_WEB_VIDEO_CONNECTIONS {
+                                active_connections
+                                    .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+                                drop(stream);
+                                continue;
+                            }
                             let reg = Arc::clone(&thread_registry);
-                            std::thread::spawn(move || {
-                                handle_connection(stream, &reg);
-                            });
+                            let counter = Arc::clone(&active_connections);
+                            if std::thread::Builder::new()
+                                .spawn(move || {
+                                    handle_connection(stream, &reg);
+                                    counter.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+                                })
+                                .is_err()
+                            {
+                                active_connections
+                                    .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+                            }
                         }
                         Err(_) => break,
                     }
@@ -406,9 +424,19 @@ pub fn validate_web_video_navigation(url: &Url, expected_view: &Url) -> bool {
 }
 
 fn handle_connection(mut stream: TcpStream, registry: &Arc<Mutex<WebVideoRegistry>>) {
-    let mut reader = BufReader::new(&stream);
+    use std::io::Read;
+
+    const MAX_REQUEST_LINE_BYTES: usize = 8192;
+    let timeout = Some(std::time::Duration::from_secs(5));
+    let _ = stream.set_read_timeout(timeout);
+    let _ = stream.set_write_timeout(timeout);
+
+    let mut reader = BufReader::new(&stream).take((MAX_REQUEST_LINE_BYTES + 1) as u64);
     let mut request_line = String::new();
-    if reader.read_line(&mut request_line).is_err() || request_line.is_empty() {
+    if reader.read_line(&mut request_line).is_err()
+        || request_line.is_empty()
+        || request_line.len() > MAX_REQUEST_LINE_BYTES
+    {
         return;
     }
     let parts: Vec<&str> = request_line.split_whitespace().collect();
@@ -441,7 +469,7 @@ fn handle_connection(mut stream: TcpStream, registry: &Arc<Mutex<WebVideoRegistr
     let token = path_segments.next().unwrap_or("");
     let action = path_segments.next().unwrap_or("");
 
-    if action != "view" {
+    if token.is_empty() || action != "view" || path_segments.next().is_some() {
         let _ = write_response(
             &mut stream,
             404,

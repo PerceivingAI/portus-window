@@ -83,6 +83,12 @@ impl CommandHandler for DaemonHandler {
             },
             Request::History { query, clear, .. } => {
                 if clear {
+                    if query.is_some() {
+                        return Response::error(
+                            ErrorCode::ValidationFailed,
+                            "history accepts either query or --clear, not both",
+                        );
+                    }
                     match self.windows.clear_history() {
                         Ok(result) => ok(result),
                         Err(error) => manager_error(error),
@@ -104,6 +110,12 @@ impl CommandHandler for DaemonHandler {
             },
             Request::Console { target, all, .. } => {
                 if all {
+                    if target.is_some() {
+                        return Response::error(
+                            ErrorCode::ValidationFailed,
+                            "console accepts either target or --all, not both",
+                        );
+                    }
                     match self.windows.console_all() {
                         Ok(results) => ok(results),
                         Err(error) => manager_error(error),
@@ -128,6 +140,12 @@ impl CommandHandler for DaemonHandler {
                 ..
             } => {
                 if all {
+                    if target.is_some() {
+                        return Response::error(
+                            ErrorCode::ValidationFailed,
+                            "screenshot accepts either target or --all, not both",
+                        );
+                    }
                     match self.windows.screenshot_all(&out, overwrite) {
                         Ok(results) => ok(results),
                         Err(error) => manager_error(error),
@@ -164,6 +182,12 @@ impl CommandHandler for DaemonHandler {
                 ..
             } => {
                 if all {
+                    if target.is_some() {
+                        return Response::error(
+                            ErrorCode::ValidationFailed,
+                            "media accepts either target or --all, not both",
+                        );
+                    }
                     match self.windows.media_all(action) {
                         Ok(results) => ok(results),
                         Err(error) => manager_error(error),
@@ -200,6 +224,12 @@ impl CommandHandler for DaemonHandler {
                 ..
             } => {
                 if all {
+                    if target.is_some() {
+                        return Response::error(
+                            ErrorCode::ValidationFailed,
+                            "tag accepts either target or --all, not both",
+                        );
+                    }
                     match self.windows.tag_all(description) {
                         Ok(windows) => ok(windows),
                         Err(error) => manager_error(error),
@@ -242,6 +272,12 @@ impl CommandHandler for DaemonHandler {
                     workspace,
                 };
                 if all {
+                    if target.is_some() {
+                        return Response::error(
+                            ErrorCode::ValidationFailed,
+                            "resize accepts either target or --all, not both",
+                        );
+                    }
                     match self.windows.resize_all(spec) {
                         Ok(windows) => ok(windows),
                         Err(error) => manager_error(error),

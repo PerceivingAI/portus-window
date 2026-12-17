@@ -258,9 +258,16 @@ fn capture_hwnd_gdi(hwnd: *mut std::ffi::c_void) -> Result<Vec<u8>, String> {
 
         let old_bitmap = SelectObject(hdc_mem, hbitmap);
 
-        let pw_result = PrintWindow(hwnd, hdc_mem, 2);
+        let mut pw_result = PrintWindow(hwnd, hdc_mem, 2);
         if pw_result == 0 {
-            PrintWindow(hwnd, hdc_mem, 0);
+            pw_result = PrintWindow(hwnd, hdc_mem, 0);
+        }
+        if pw_result == 0 {
+            SelectObject(hdc_mem, old_bitmap);
+            DeleteObject(hbitmap);
+            DeleteDC(hdc_mem);
+            ReleaseDC(hwnd, hdc_window);
+            return Err("PrintWindow failed".to_string());
         }
 
         let mut bi = BITMAPINFO {
@@ -280,8 +287,18 @@ fn capture_hwnd_gdi(hwnd: *mut std::ffi::c_void) -> Result<Vec<u8>, String> {
             bmiColors: [0],
         };
 
-        let mut bgra_data = vec![0_u8; (width * height * 4) as usize];
-        GetDIBits(
+        let Some(buffer_len) = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|pixels| pixels.checked_mul(4))
+        else {
+            SelectObject(hdc_mem, old_bitmap);
+            DeleteObject(hbitmap);
+            DeleteDC(hdc_mem);
+            ReleaseDC(hwnd, hdc_window);
+            return Err("window dimensions overflow screenshot buffer size".to_string());
+        };
+        let mut bgra_data = vec![0_u8; buffer_len];
+        let scanlines = GetDIBits(
             hdc_mem,
             hbitmap,
             0,
@@ -290,8 +307,15 @@ fn capture_hwnd_gdi(hwnd: *mut std::ffi::c_void) -> Result<Vec<u8>, String> {
             &mut bi,
             0,
         );
+        if scanlines == 0 {
+            SelectObject(hdc_mem, old_bitmap);
+            DeleteObject(hbitmap);
+            DeleteDC(hdc_mem);
+            ReleaseDC(hwnd, hdc_window);
+            return Err("GetDIBits failed".to_string());
+        }
 
-        for chunk in bgra_data.chunks_exact_mut(4) {
+        for chunk in bgra_data.as_chunks_mut::<4>().0 {
             let b = chunk[0];
             let r = chunk[2];
             chunk[0] = r;

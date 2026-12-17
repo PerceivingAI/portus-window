@@ -186,7 +186,7 @@ pub fn request_for(command: &Commands) -> Result<Request, String> {
             duration_seconds,
             overwrite,
         } => {
-            if *duration_seconds <= 0.0 || *duration_seconds > 600.0 {
+            if !duration_seconds.is_finite() || *duration_seconds < 0.1 || *duration_seconds > 600.0 {
                 return Err("record duration must be between 0.1 and 600.0 seconds".to_string());
             }
             Request::Record {

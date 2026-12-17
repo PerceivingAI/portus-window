@@ -79,10 +79,15 @@ pub const CONSOLE_INIT_SCRIPT: &str = r#"
   });
 
   Object.defineProperty(window, snapshotName, {
-    value: () => ({
-      entries: entries.map((entry) => ({ ...entry })),
-      truncated,
-    }),
+    value: () => {
+      const drained = entries.splice(0, entries.length);
+      const wasTruncated = truncated;
+      truncated = false;
+      return {
+        entries: drained.map((entry) => ({ ...entry })),
+        truncated: wasTruncated,
+      };
+    },
     enumerable: false,
     configurable: false,
     writable: false,

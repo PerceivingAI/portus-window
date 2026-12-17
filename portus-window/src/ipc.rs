@@ -6,9 +6,12 @@ use portus_window_protocol::{
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-#[cfg(target_os = "linux")]
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::Semaphore;
+
+const MAX_CONCURRENT_IPC_CONNECTIONS: usize = 64;
+const IPC_FRAME_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub const DEFAULT_SOCKET_PATH: &str = "/tmp/portus-window.socket";
 pub const DEFAULT_PIPE_PATH: &str = r"\\.\pipe\portus-window";
@@ -133,13 +136,100 @@ pub fn sanitize_pipe_name(path: &Path) -> String {
 }
 
 #[cfg(windows)]
-pub fn bind_listener(path: &Path) -> io::Result<PlatformListener> {
+fn create_named_pipe_server(
+    pipe_name: &str,
+    first_instance: bool,
+) -> io::Result<tokio::net::windows::named_pipe::NamedPipeServer> {
+    use std::ffi::c_void;
     use tokio::net::windows::named_pipe::ServerOptions;
+    use windows::core::{PCWSTR, PWSTR};
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
+    use windows::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+        SDDL_REVISION_1,
+    };
+    use windows::Win32::Security::{
+        GetTokenInformation, TokenUser, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY,
+        TOKEN_USER,
+    };
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
+    let user_sid = unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)
+            .map_err(|error| io::Error::other(format!("OpenProcessToken failed: {error}")))?;
+        let sid_result = (|| -> io::Result<String> {
+            let mut required_len = 0_u32;
+            let _ = GetTokenInformation(token, TokenUser, None, 0, &mut required_len);
+            if required_len == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let mut buffer = vec![0_u8; required_len as usize];
+            GetTokenInformation(
+                token,
+                TokenUser,
+                Some(buffer.as_mut_ptr().cast::<c_void>()),
+                required_len,
+                &mut required_len,
+            )
+            .map_err(|error| io::Error::other(format!("GetTokenInformation failed: {error}")))?;
+            let token_user = &*(buffer.as_ptr().cast::<TOKEN_USER>());
+            let mut sid_string = PWSTR::null();
+            ConvertSidToStringSidW(token_user.User.Sid, &mut sid_string).map_err(|error| {
+                io::Error::other(format!("ConvertSidToStringSidW failed: {error}"))
+            })?;
+            let sid_rust = sid_string
+                .to_string()
+                .map_err(|error| io::Error::other(format!("invalid SID string: {error}")));
+            let _ = LocalFree(HLOCAL(sid_string.0.cast::<c_void>()));
+            sid_rust
+        })();
+        let _ = CloseHandle(token);
+        sid_result?
+    };
+
+    let sddl = format!("D:P(A;;GA;;;{user_sid})\0");
+    let sddl_wide: Vec<u16> = sddl.encode_utf16().collect();
+    let mut sd = PSECURITY_DESCRIPTOR::default();
+
+    let result = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            PCWSTR(sddl_wide.as_ptr()),
+            SDDL_REVISION_1,
+            &mut sd,
+            None,
+        )
+        .map_err(|error| {
+            io::Error::other(format!(
+                "ConvertStringSecurityDescriptorToSecurityDescriptorW failed: {error}"
+            ))
+        })?;
+
+        let mut sa = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd.0,
+            bInheritHandle: false.into(),
+        };
+
+        let mut options = ServerOptions::new();
+        options
+            .first_pipe_instance(first_instance)
+            .reject_remote_clients(true);
+        let pipe = options.create_with_security_attributes_raw(
+            pipe_name,
+            (&mut sa as *mut SECURITY_ATTRIBUTES).cast::<c_void>(),
+        );
+        let _ = LocalFree(HLOCAL(sd.0));
+        pipe
+    };
+
+    result
+}
+
+#[cfg(windows)]
+pub fn bind_listener(path: &Path) -> io::Result<PlatformListener> {
     let pipe_name = sanitize_pipe_name(path);
-    let server = ServerOptions::new()
-        .first_pipe_instance(true)
-        .create(&pipe_name)?;
+    let server = create_named_pipe_server(&pipe_name, true)?;
 
     Ok(PlatformListener::NamedPipe { pipe_name, server })
 }
@@ -178,12 +268,44 @@ pub async fn serve(
     listener: PlatformListener,
     handler: Arc<impl CommandHandler + 'static>,
 ) -> io::Result<()> {
+    let concurrency = Arc::new(Semaphore::new(MAX_CONCURRENT_IPC_CONNECTIONS));
     match listener {
         #[cfg(unix)]
         PlatformListener::Unix(unix_listener) => loop {
-            let (stream, _) = unix_listener.accept().await?;
+            let permit = match Arc::clone(&concurrency).acquire_owned().await {
+                Ok(permit) => permit,
+                Err(_) => return Ok(()),
+            };
+            let (stream, _) = match unix_listener.accept().await {
+                Ok(accepted) => accepted,
+                Err(error) => {
+                    drop(permit);
+                    eprintln!("Portus Window IPC accept failed: {error}");
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    continue;
+                }
+            };
+            let expected_uid = unsafe { libc::geteuid() };
+            match stream.peer_cred() {
+                Ok(cred) if cred.uid() == expected_uid => {}
+                Ok(cred) => {
+                    drop(permit);
+                    eprintln!(
+                        "Portus Window IPC rejected connection from unexpected uid {} (expected {})",
+                        cred.uid(),
+                        expected_uid
+                    );
+                    continue;
+                }
+                Err(error) => {
+                    drop(permit);
+                    eprintln!("Portus Window IPC failed to verify peer credentials: {error}");
+                    continue;
+                }
+            }
             let handler = Arc::clone(&handler);
             tokio::spawn(async move {
+                let _permit = permit;
                 if let Err(error) = handle_connection(stream, handler).await {
                     eprintln!("Portus Window IPC connection failed: {error}");
                 }
@@ -191,15 +313,37 @@ pub async fn serve(
         },
         #[cfg(windows)]
         PlatformListener::NamedPipe { pipe_name, server } => {
-            use tokio::net::windows::named_pipe::ServerOptions;
-
             let mut current_server = server;
             loop {
-                current_server.connect().await?;
+                let permit = match Arc::clone(&concurrency).acquire_owned().await {
+                    Ok(permit) => permit,
+                    Err(_) => return Ok(()),
+                };
+                if let Err(error) = current_server.connect().await {
+                    drop(permit);
+                    eprintln!("Portus Window IPC named pipe connect failed: {error}");
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    if let Ok(next_server) = create_named_pipe_server(&pipe_name, false) {
+                        current_server = next_server;
+                    }
+                    continue;
+                }
                 let connected_client = current_server;
-                current_server = ServerOptions::new().create(&pipe_name)?;
+                loop {
+                    match create_named_pipe_server(&pipe_name, false) {
+                        Ok(next_server) => {
+                            current_server = next_server;
+                            break;
+                        }
+                        Err(error) => {
+                            eprintln!("Portus Window IPC named pipe recreate failed: {error}");
+                            tokio::time::sleep(Duration::from_millis(50)).await;
+                        }
+                    }
+                }
                 let handler = Arc::clone(&handler);
                 tokio::spawn(async move {
+                    let _permit = permit;
                     if let Err(error) = handle_connection(connected_client, handler).await {
                         eprintln!("Portus Window IPC named pipe connection failed: {error}");
                     }
@@ -211,23 +355,21 @@ pub async fn serve(
 #[cfg(unix)]
 pub async fn handle_connection<S: AsyncReadExt + AsyncWriteExt + Unpin>(
     mut stream: S,
-    handler: Arc<impl CommandHandler>,
+    handler: Arc<impl CommandHandler + 'static>,
 ) -> io::Result<()> {
-    let frame_result = {
-        #[cfg(target_os = "linux")]
-        {
-            match tokio::time::timeout(Duration::from_secs(5), read_frame(&mut stream)).await {
-                Ok(result) => result,
-                Err(_) => Err(FrameReadError::Timeout),
-            }
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            read_frame(&mut stream).await
-        }
+    let frame_result = match tokio::time::timeout(IPC_FRAME_READ_TIMEOUT, read_frame(&mut stream)).await {
+        Ok(result) => result,
+        Err(_) => Err(FrameReadError::Timeout),
     };
     let response = match frame_result {
-        Ok(frame) => process_frame(&frame, &handler),
+        Ok(frame) => {
+            let handler = Arc::clone(&handler);
+            tokio::task::spawn_blocking(move || process_frame(&frame, &handler))
+                .await
+                .unwrap_or_else(|error| {
+                    Response::error(ErrorCode::Internal, format!("handler task failed: {error}"))
+                })
+        }
         Err(FrameReadError::TooLarge) => Response::error(
             ErrorCode::FrameTooLarge,
             format!("request exceeded the {MAX_FRAME_BYTES}-byte frame limit"),
@@ -253,29 +395,52 @@ pub async fn handle_connection<S: AsyncReadExt + AsyncWriteExt + Unpin>(
 #[cfg(windows)]
 pub async fn handle_connection<S: AsyncReadExt + AsyncWriteExt + Unpin>(
     mut stream: S,
-    handler: Arc<impl CommandHandler>,
+    handler: Arc<impl CommandHandler + 'static>,
 ) -> io::Result<()> {
     loop {
-        let response = match read_frame(&mut stream).await {
-            Ok(frame) => process_frame(&frame, &handler),
-            Err(FrameReadError::TooLarge) => Response::error(
-                ErrorCode::FrameTooLarge,
-                format!("request exceeded the {MAX_FRAME_BYTES}-byte frame limit"),
+        let frame_result =
+            match tokio::time::timeout(IPC_FRAME_READ_TIMEOUT, read_frame(&mut stream)).await {
+                Ok(result) => result,
+                Err(_) => Err(FrameReadError::Timeout),
+            };
+        let (response, close_after_write) = match frame_result {
+            Ok(frame) => {
+                let handler = Arc::clone(&handler);
+                let resp = tokio::task::spawn_blocking(move || process_frame(&frame, &handler))
+                    .await
+                    .unwrap_or_else(|error| {
+                        Response::error(ErrorCode::Internal, format!("handler task failed: {error}"))
+                    });
+                (resp, false)
+            }
+            Err(FrameReadError::TooLarge) => (
+                Response::error(
+                    ErrorCode::FrameTooLarge,
+                    format!("request exceeded the {MAX_FRAME_BYTES}-byte frame limit"),
+                ),
+                true,
             ),
             Err(FrameReadError::Empty) => return Ok(()),
-            Err(FrameReadError::MissingTerminator) => Response::error(
-                ErrorCode::ValidationFailed,
-                "request frame was not newline terminated",
+            Err(FrameReadError::MissingTerminator) => (
+                Response::error(
+                    ErrorCode::ValidationFailed,
+                    "request frame was not newline terminated",
+                ),
+                true,
             ),
-            Err(FrameReadError::Timeout) => {
-                Response::error(ErrorCode::Timeout, "request frame read timed out")
-            }
+            Err(FrameReadError::Timeout) => (
+                Response::error(ErrorCode::Timeout, "request frame read timed out"),
+                true,
+            ),
             Err(FrameReadError::Io(error)) => return Err(error),
         };
 
         let payload = encode_frame(&response).map_err(frame_error_to_io)?;
         stream.write_all(&payload).await?;
         stream.flush().await?;
+        if close_after_write {
+            return Ok(());
+        }
     }
 }
 fn process_frame(frame: &[u8], handler: &Arc<impl CommandHandler>) -> Response {

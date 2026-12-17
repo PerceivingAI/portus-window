@@ -1,5 +1,5 @@
 use super::*;
-use crate::media::validate_presentation_navigation;
+use crate::media::validate_presentation_navigation_with_port;
 impl WindowManager {
     fn apply_initial_geometry(
         &self,
@@ -172,16 +172,20 @@ impl WindowManager {
             .lock()
             .record_page_started(&window_session_id, normalized_url);
         #[cfg(target_os = "linux")]
-        window
-            .with_webview(move |platform_webview| {
-                use webkit2gtk::WebViewExt;
-                platform_webview.inner().load_uri(parsed_url.as_str());
-            })
-            .map_err(|error| WindowManagerError::Operation(error.to_string()))?;
+        if let Err(error) = window.with_webview(move |platform_webview| {
+            use webkit2gtk::WebViewExt;
+            platform_webview.inner().load_uri(parsed_url.as_str());
+        }) {
+            self.registry.lock().remove(&window_session_id);
+            let _ = window.destroy();
+            return Err(WindowManagerError::Operation(error.to_string()));
+        }
         #[cfg(not(target_os = "linux"))]
-        window
-            .navigate(parsed_url)
-            .map_err(|error| WindowManagerError::Operation(error.to_string()))?;
+        if let Err(error) = window.navigate(parsed_url) {
+            self.registry.lock().remove(&window_session_id);
+            let _ = window.destroy();
+            return Err(WindowManagerError::Operation(error.to_string()));
+        }
 
         // Apply geometry while hidden, then realize the native window before attaching
         // workspace tracking. X11 requires a realized native handle for workspace watching;
@@ -205,7 +209,9 @@ impl WindowManager {
             return Err(error);
         }
         if let Err(error) = self.apply_initial_workspace(&window_session_id, geometry.as_ref()) {
-            self.workspace_service()?.unwatch_window(&window_session_id);
+            if let Some(workspace) = &self.workspace {
+                workspace.unwatch_window(&window_session_id);
+            }
             self.registry.lock().remove(&window_session_id);
             let _ = window.destroy();
             return Err(error);
@@ -337,7 +343,9 @@ impl WindowManager {
             return Err(error);
         }
         if let Err(error) = self.apply_initial_workspace(&window_session_id, geometry.as_ref()) {
-            self.workspace_service()?.unwatch_window(&window_session_id);
+            if let Some(workspace) = &self.workspace {
+                workspace.unwatch_window(&window_session_id);
+            }
             self.registry.lock().remove(&window_session_id);
             let _ = window.destroy();
             return Err(error);
@@ -375,6 +383,7 @@ impl WindowManager {
         let page_gate = Arc::clone(&observation_gate);
         let page_window_id = window_session_id.clone();
         let token = admitted.token.clone();
+        let presentation_port = media_url.port();
 
         let window = match WebviewWindowBuilder::new(
             &self.app,
@@ -415,7 +424,7 @@ impl WindowManager {
                     }
                     return false;
                 }
-                validate_presentation_navigation(url, &token)
+                validate_presentation_navigation_with_port(url, &token, presentation_port)
             }
         })
         .on_new_window(|_, _| NewWindowResponse::Deny)
@@ -481,7 +490,9 @@ impl WindowManager {
             return Err(error);
         }
         if let Err(error) = self.apply_initial_workspace(&window_session_id, geometry.as_ref()) {
-            self.workspace_service()?.unwatch_window(&window_session_id);
+            if let Some(workspace) = &self.workspace {
+                workspace.unwatch_window(&window_session_id);
+            }
             self.registry.lock().remove(&window_session_id);
             let _ = window.destroy();
             return Err(error);

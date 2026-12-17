@@ -113,11 +113,13 @@ impl WindowManager {
     }
 
     fn inspect_web_auth_state(&self, window: &WebviewWindow, url: &url::Url) -> Option<bool> {
-        let host = url.host_str()?;
+        let host = url.host_str()?.to_ascii_lowercase();
         let cookies = window.cookies_for_url(url.clone()).ok()?;
         Some(cookies.iter().any(|cookie| {
             cookie.domain().is_some_and(|domain| {
-                host == domain.trim_start_matches('.') || host.ends_with(&format!(".{domain}"))
+                let normalized = domain.trim_start_matches('.').to_ascii_lowercase();
+                !normalized.is_empty()
+                    && (host == normalized || host.ends_with(&format!(".{normalized}")))
             }) && crate::web_profile::is_auth_cookie_name(cookie.name())
         }))
     }
@@ -168,6 +170,9 @@ impl WindowManager {
 
         for win_spec in spec.windows {
             let matched = current_windows.iter().find(|w| {
+                if matched_ids.contains(&w.window_session_id) {
+                    return false;
+                }
                 if let Some(name) = &win_spec.name {
                     if w.description.as_deref() == Some(name) || &w.window_session_id == name {
                         return true;
@@ -191,7 +196,7 @@ impl WindowManager {
 
                 if let Some(desc) = &win_spec.description {
                     if existing.description.as_deref() != Some(desc) {
-                        let _ = self.tag(&id, desc.clone());
+                        self.tag(&id, desc.clone())?;
                         did_update = true;
                     }
                 }
@@ -222,12 +227,12 @@ impl WindowManager {
                             }
                             None => false,
                         };
-                    let _ = self.resize(&id, resize_spec);
+                    self.resize(&id, resize_spec)?;
                     did_update |= geometry_changed;
                 }
 
                 if let Some(media_action) = &win_spec.media {
-                    let _ = self.media(&id, media_action.clone());
+                    self.media(&id, media_action.clone())?;
                     did_update = true;
                 }
 
@@ -248,7 +253,7 @@ impl WindowManager {
                 matched_ids.insert(id.clone());
 
                 if let Some(media_action) = &win_spec.media {
-                    let _ = self.media(&id, media_action.clone());
+                    self.media(&id, media_action.clone())?;
                 }
 
                 created.push(id);

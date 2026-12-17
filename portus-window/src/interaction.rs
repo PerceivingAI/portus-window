@@ -304,11 +304,42 @@ pub fn bound_result_for_frame(mut result: InteractionResult) -> InteractionResul
             changed = true;
         }
         if !changed {
+            for step in &mut result.actions {
+                if step.message.as_ref().is_some_and(|m| m.len() > 128) {
+                    if let Some(message) = step.message.as_mut() {
+                        *message = truncate_utf8_bytes(message, 128);
+                        changed = true;
+                    }
+                }
+                if step.selector.as_ref().is_some_and(|s| s.len() > 128) {
+                    if let Some(selector) = step.selector.as_mut() {
+                        *selector = truncate_utf8_bytes(selector, 128);
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed && result.actions.len() > 1 {
+            result.actions.pop();
+            changed = true;
+        }
+        if !changed {
             break;
         }
         result.output_truncated = true;
     }
     result
+}
+
+fn truncate_utf8_bytes(value: &str, max_bytes: usize) -> String {
+    if value.len() <= max_bytes {
+        return value.to_string();
+    }
+    let mut end = max_bytes.saturating_sub(3);
+    while end > 0 && !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...", &value[..end])
 }
 
 fn serialized_len(result: &InteractionResult) -> usize {

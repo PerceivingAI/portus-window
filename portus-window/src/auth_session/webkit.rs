@@ -71,9 +71,26 @@ impl AuthenticatedSessionWebKit {
         window_session_id: &str,
     ) -> Result<AppliedSessionMetadata, AuthWebKitError> {
         let grant = self.authority.authorized_grant(target)?;
-        if let AuthGrantTarget::Window(expected) = target {
-            if expected != window_session_id {
-                return Err(AuthAuthorityError::GrantNotFound.into());
+        match target {
+            AuthGrantTarget::Window(expected) => {
+                if expected != window_session_id {
+                    return Err(AuthAuthorityError::GrantNotFound.into());
+                }
+            }
+            AuthGrantTarget::Domain(expected_domain) => {
+                let status = self.windows.status(window_session_id)?;
+                let url_str = status
+                    .current_url
+                    .as_deref()
+                    .unwrap_or(&status.requested_source);
+                let host = url::Url::parse(url_str)
+                    .ok()
+                    .and_then(|url| url.host_str().map(|h| h.to_ascii_lowercase()))
+                    .ok_or(AuthAuthorityError::GrantNotFound)?;
+                let domain_lower = expected_domain.to_ascii_lowercase();
+                if host != domain_lower && !host.ends_with(&format!(".{domain_lower}")) {
+                    return Err(AuthAuthorityError::GrantNotFound.into());
+                }
             }
         }
         let window = self.windows.auth_cookie_window(window_session_id)?;
@@ -140,14 +157,42 @@ impl AuthenticatedSessionWebKit {
         target: &AuthGrantTarget,
         window_session_id: &str,
     ) -> Result<AppliedSessionMetadata, AuthWebKitError> {
-        let _grant = self.authority.authorized_grant(target)?;
+        let grant = self.authority.authorized_grant(target)?;
+        match target {
+            AuthGrantTarget::Window(expected) => {
+                if expected != window_session_id {
+                    return Err(AuthAuthorityError::GrantNotFound.into());
+                }
+            }
+            AuthGrantTarget::Domain(expected_domain) => {
+                let status = self.windows.status(window_session_id)?;
+                let url_str = status
+                    .current_url
+                    .as_deref()
+                    .unwrap_or(&status.requested_source);
+                let host = url::Url::parse(url_str)
+                    .ok()
+                    .and_then(|url| url.host_str().map(|h| h.to_ascii_lowercase()))
+                    .ok_or(AuthAuthorityError::GrantNotFound)?;
+                let domain_lower = expected_domain.to_ascii_lowercase();
+                if host != domain_lower && !host.ends_with(&format!(".{domain_lower}")) {
+                    return Err(AuthAuthorityError::GrantNotFound.into());
+                }
+            }
+        }
+        self.broker.acquire(target)?;
         let is_web_video = self.windows.is_web_video_window(window_session_id);
         if !self
             .windows
             .is_authenticated_profile_window(window_session_id)
         {
-            self.windows
-                .upgrade_web_window_to_authenticated_profile(window_session_id)?;
+            if is_web_video {
+                self.windows
+                    .upgrade_web_video_to_authenticated_profile(window_session_id)?;
+            } else {
+                self.windows
+                    .upgrade_web_window_to_authenticated_profile(window_session_id)?;
+            }
         }
         let metadata = self.apply_authorized_cookies(target, window_session_id)?;
         if is_web_video {
@@ -177,6 +222,9 @@ impl AuthenticatedSessionWebKit {
         if let Err(error) = self.authority.mark_applied(target, true) {
             let _ = self.revoke(target);
             return Err(error.into());
+        }
+        if grant.scope == portus_window_protocol::AuthSessionScope::Once {
+            let _ = self.authority.clear_once_after_use(target);
         }
         Ok(metadata)
     }
@@ -269,14 +317,23 @@ fn install_cookie(window: &WebviewWindow, cookie: &BrokeredCookie) -> Result<(),
     let value = cookie.value.clone();
     let domain = cookie.domain.clone();
     let path = cookie.path.clone();
-    let expires = cookie.expires_unix.unwrap_or(0) as i32;
+    let max_age = match cookie.expires_unix {
+        None => -1,
+        Some(expiry) => {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_secs() as i64)
+                .unwrap_or(0);
+            (expiry - now).clamp(1, i32::MAX as i64) as i32
+        }
+    };
     let secure = cookie.secure;
     let http_only = cookie.http_only;
 
     let (sender, receiver) = mpsc::sync_channel(1);
     window
         .with_webview(move |platform_webview| {
-            let mut cookie_obj = Cookie::new(&name, &value, &domain, &path, expires);
+            let mut cookie_obj = Cookie::new(&name, &value, &domain, &path, max_age);
             cookie_obj.set_secure(secure);
             cookie_obj.set_http_only(http_only);
             let webview = platform_webview.inner();

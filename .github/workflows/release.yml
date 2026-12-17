@@ -12,7 +12,7 @@ on:
         default: "v0.1.0"
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -108,6 +108,8 @@ jobs:
     name: Publish GitHub release
     needs: [build-linux, build-windows]
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     env:
       RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
@@ -120,15 +122,30 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha256sum \
-            artifacts/portus-window-linux-x86_64/portus-window-linux-x86_64.tar.gz \
-            artifacts/portus-window-windows-x86_64/portus-window-windows-x86_64.zip \
-            > SHA256SUMS
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
+            echo "Invalid release tag: $RELEASE_TAG" >&2
+            exit 1
+          fi
+          rm -rf release-staging
+          mkdir -p release-staging
+          cp artifacts/portus-window-linux-x86_64/portus-window-linux-x86_64.tar.gz release-staging/
+          cp artifacts/portus-window-windows-x86_64/portus-window-windows-x86_64.zip release-staging/
+          cp scripts/get-portus.sh release-staging/
+          cp scripts/install.ps1 release-staging/
+          (
+            cd release-staging
+            sha256sum \
+              portus-window-linux-x86_64.tar.gz \
+              portus-window-windows-x86_64.zip \
+              get-portus.sh \
+              install.ps1 \
+              > SHA256SUMS
+          )
           gh release create "$RELEASE_TAG" \
-            "artifacts/portus-window-linux-x86_64/portus-window-linux-x86_64.tar.gz" \
-            "artifacts/portus-window-windows-x86_64/portus-window-windows-x86_64.zip" \
-            SHA256SUMS \
-            scripts/get-portus.sh \
-            scripts/install.ps1 \
+            release-staging/portus-window-linux-x86_64.tar.gz \
+            release-staging/portus-window-windows-x86_64.zip \
+            release-staging/SHA256SUMS \
+            release-staging/get-portus.sh \
+            release-staging/install.ps1 \
             --title "$RELEASE_TAG" \
             --generate-notes

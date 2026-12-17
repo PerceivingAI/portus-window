@@ -29,9 +29,12 @@ impl WindowsWorkspaceState {
             stop: AtomicBool::new(false),
             poller: Mutex::new(None),
         });
-        let poll_state = Arc::clone(&state);
+        let poll_state = Arc::downgrade(&state);
         let poller = thread::spawn(move || {
-            while !poll_state.stop.load(Ordering::Acquire) {
+            while let Some(poll_state) = poll_state.upgrade() {
+                if poll_state.stop.load(Ordering::Acquire) {
+                    break;
+                }
                 let watchers: Vec<(String, WindowsWatcher)> = poll_state
                     .watchers
                     .read()
@@ -63,25 +66,36 @@ impl WindowsWorkspaceState {
                         }
                     }
                 }
+                drop(poll_state);
                 thread::sleep(Duration::from_millis(250));
             }
         });
         *state.poller.lock() = Some(poller);
         state
     }
-}
 
-impl Drop for WindowsWorkspaceState {
-    fn drop(&mut self) {
+    fn stop_poller(&self) {
         self.stop.store(true, Ordering::Release);
-        if let Some(poller) = self.poller.get_mut().take() {
+        if let Some(poller) = self.poller.lock().take() {
             let _ = poller.join();
         }
     }
 }
 
+impl Drop for WindowsWorkspaceState {
+    fn drop(&mut self) {
+        self.stop_poller();
+    }
+}
+
 pub struct WindowsWorkspaceService {
     state: Arc<WindowsWorkspaceState>,
+}
+
+impl Drop for WindowsWorkspaceService {
+    fn drop(&mut self) {
+        self.state.stop_poller();
+    }
 }
 
 impl WindowsWorkspaceService {

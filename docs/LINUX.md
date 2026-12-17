@@ -22,7 +22,7 @@ Portus Window never edits the user's i3 configuration.
 
 ## IPC transport
 
-The host listens on a Unix domain socket, normally `/tmp/portus-window.socket`. Override it with `PORTUS_WINDOW_SOCKET` or `--socket`.
+The host listens on a Unix domain socket, normally `/tmp/portus-window.socket`. Override it with `PORTUS_WINDOW_SOCKET` (and pass `--socket` or `PORTUS_WINDOW_SOCKET` to `portus-window-cli`).
 
 - Requests and responses are newline-terminated JSON frames, bounded at 64 KB, using protocol v7 only. Older protocol versions are rejected; there is no compatibility parsing.
 - The socket is created with `0600` permissions and is owned by the launching user.

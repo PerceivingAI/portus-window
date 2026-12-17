@@ -327,10 +327,26 @@ fn resolve_default_profile(root: &Path) -> Result<PathBuf, AuthBrokerError> {
         let Some(rel_path) = fields.get("Path") else {
             continue;
         };
-        let rel_normalized: PathBuf = rel_path.replace('\\', "/").split('/').collect();
+        let mut rel_normalized = PathBuf::new();
+        let mut safe_relative = true;
+        for segment in rel_path.replace('\\', "/").split('/') {
+            if segment.is_empty() || segment == "." {
+                continue;
+            }
+            if segment == ".." || segment.contains(':') {
+                safe_relative = false;
+                break;
+            }
+            rel_normalized.push(segment);
+        }
+        if !safe_relative || rel_normalized.as_os_str().is_empty() {
+            continue;
+        }
         let target = root.join(rel_normalized);
-        if target.is_dir() {
-            defaults.push(target);
+        if let Ok(metadata) = fs::symlink_metadata(&target) {
+            if !metadata.file_type().is_symlink() && metadata.is_dir() {
+                defaults.push(target);
+            }
         }
     }
     match defaults.len() {

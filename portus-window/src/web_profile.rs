@@ -158,27 +158,30 @@ impl WebProfile {
     ) -> Result<PathBuf, WebProfileError> {
         validate_window_session_id(window_session_id)?;
         let path = self.auth_session_root.join(window_session_id);
-        if path.exists() {
-            let metadata = std::fs::symlink_metadata(&path).map_err(|error| {
-                WebProfileError::Storage(format!(
+        match std::fs::symlink_metadata(&path) {
+            Ok(metadata) => {
+                if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                    return Err(WebProfileError::Validation(format!(
+                        "auth-session profile directory '{}' must be a real directory",
+                        path.display()
+                    )));
+                }
+                purge_private_directory_contents(&path)?;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::create_dir_all(&path).map_err(|error| {
+                    WebProfileError::Storage(format!(
+                        "could not create auth-session profile directory '{}': {error}",
+                        path.display()
+                    ))
+                })?;
+            }
+            Err(error) => {
+                return Err(WebProfileError::Storage(format!(
                     "could not inspect auth-session profile directory '{}': {error}",
-                    path.display()
-                ))
-            })?;
-            if metadata.file_type().is_symlink() || !metadata.is_dir() {
-                return Err(WebProfileError::Validation(format!(
-                    "auth-session profile directory '{}' must be a real directory",
                     path.display()
                 )));
             }
-            purge_private_directory_contents(&path)?;
-        } else {
-            std::fs::create_dir_all(&path).map_err(|error| {
-                WebProfileError::Storage(format!(
-                    "could not create auth-session profile directory '{}': {error}",
-                    path.display()
-                ))
-            })?;
         }
         secure_private_directory(&path)?;
         Ok(path)
@@ -190,15 +193,16 @@ impl WebProfile {
     ) -> Result<(), WebProfileError> {
         validate_window_session_id(window_session_id)?;
         let path = self.auth_session_root.join(window_session_id);
-        if !path.exists() {
-            return Ok(());
-        }
-        let metadata = std::fs::symlink_metadata(&path).map_err(|error| {
-            WebProfileError::Storage(format!(
-                "could not inspect auth-session profile directory '{}': {error}",
-                path.display()
-            ))
-        })?;
+        let metadata = match std::fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => {
+                return Err(WebProfileError::Storage(format!(
+                    "could not inspect auth-session profile directory '{}': {error}",
+                    path.display()
+                )));
+            }
+        };
         if metadata.file_type().is_symlink() || !metadata.is_dir() {
             return Err(WebProfileError::Validation(format!(
                 "auth-session profile directory '{}' must be a real directory",
@@ -279,26 +283,29 @@ fn validate_window_session_id(value: &str) -> Result<(), WebProfileError> {
 }
 
 fn prepare_private_root(path: &Path) -> Result<(), WebProfileError> {
-    if path.exists() {
-        let metadata = std::fs::symlink_metadata(path).map_err(|error| {
-            WebProfileError::Storage(format!(
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                return Err(WebProfileError::Validation(format!(
+                    "profile root '{}' must be a real directory",
+                    path.display()
+                )));
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir_all(path).map_err(|error| {
+                WebProfileError::Storage(format!(
+                    "could not create profile root '{}': {error}",
+                    path.display()
+                ))
+            })?;
+        }
+        Err(error) => {
+            return Err(WebProfileError::Storage(format!(
                 "could not inspect profile root '{}': {error}",
-                path.display()
-            ))
-        })?;
-        if metadata.file_type().is_symlink() || !metadata.is_dir() {
-            return Err(WebProfileError::Validation(format!(
-                "profile root '{}' must be a real directory",
                 path.display()
             )));
         }
-    } else {
-        std::fs::create_dir_all(path).map_err(|error| {
-            WebProfileError::Storage(format!(
-                "could not create profile root '{}': {error}",
-                path.display()
-            ))
-        })?;
     }
     secure_private_directory(path)
 }

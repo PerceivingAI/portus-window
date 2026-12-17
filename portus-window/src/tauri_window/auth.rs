@@ -31,7 +31,12 @@ impl WindowManager {
                 .ok_or_else(|| missing_handle(window_session_id));
         }
 
-        let parsed_url = validate_url(&snapshot.requested_source)?;
+        let parsed_url = snapshot
+            .current_url
+            .as_deref()
+            .and_then(|url| validate_url(url).ok())
+            .map(Ok)
+            .unwrap_or_else(|| validate_url(&snapshot.requested_source))?;
         let profile_dir = self
             .web_profile
             .prepare_auth_session_directory(window_session_id)
@@ -57,6 +62,9 @@ impl WindowManager {
         }
         if let Err(error) = old_window.destroy() {
             old_control.suppress_destroy.store(false, Ordering::Release);
+            self.window_event_controls
+                .lock()
+                .insert(window_session_id.to_string(), Arc::clone(&old_control));
             let _ = self
                 .web_profile
                 .remove_auth_session_directory(window_session_id);
@@ -143,23 +151,29 @@ impl WindowManager {
             return Err(WindowManagerError::Operation(error.to_string()));
         }
         if snapshot.is_always_on_top {
-            replacement
-                .set_always_on_top(true)
-                .map_err(|error| WindowManagerError::Operation(error.to_string()))?;
+            if let Err(error) = replacement.set_always_on_top(true) {
+                let _ = replacement.destroy();
+                return Err(WindowManagerError::Operation(error.to_string()));
+            }
         }
         if snapshot.is_maximized {
-            replacement
-                .maximize()
-                .map_err(|error| WindowManagerError::Operation(error.to_string()))?;
+            if let Err(error) = replacement.maximize() {
+                let _ = replacement.destroy();
+                return Err(WindowManagerError::Operation(error.to_string()));
+            }
         } else if snapshot.is_minimized {
-            replacement
-                .minimize()
-                .map_err(|error| WindowManagerError::Operation(error.to_string()))?;
+            if let Err(error) = replacement.minimize() {
+                let _ = replacement.destroy();
+                return Err(WindowManagerError::Operation(error.to_string()));
+            }
         }
 
         self.registry.lock().record_focus(window_session_id, true);
         activate_observations(self, window_session_id, &observation_gate);
-        attach_workspace_tracking(&replacement, self, window_session_id)?;
+        if let Err(error) = attach_workspace_tracking(&replacement, self, window_session_id) {
+            let _ = replacement.destroy();
+            return Err(error);
+        }
         if let Ok(updated) = self.registry.lock().status(window_session_id) {
             self.persistence.sync_async(updated);
         }
@@ -191,7 +205,6 @@ impl WindowManager {
     /// Strategy 2 external broker import path for YouTube: rebuild the managed YouTube window
     /// on an isolated session profile (`auth-session-profiles/<window_session_id>`) and activate
     /// authenticated embed mode.
-    #[allow(dead_code)]
     pub(crate) fn upgrade_web_video_to_authenticated_profile(
         self: &Arc<Self>,
         window_session_id: &str,
@@ -301,6 +314,7 @@ impl WindowManager {
         })
         .build()
         .map_err(|error| {
+            self.web_video.revoke_window(window_session_id);
             self.registry.lock().remove(window_session_id);
             self.persistence.close_async(snapshot.clone(), CloseReason::Destroyed);
             let _ = self.web_profile.remove_auth_session_directory(window_session_id);
@@ -329,22 +343,28 @@ impl WindowManager {
             return Err(WindowManagerError::Operation(error.to_string()));
         }
         if snapshot.is_always_on_top {
-            replacement
-                .set_always_on_top(true)
-                .map_err(|e| WindowManagerError::Operation(e.to_string()))?;
+            if let Err(error) = replacement.set_always_on_top(true) {
+                let _ = replacement.destroy();
+                return Err(WindowManagerError::Operation(error.to_string()));
+            }
         }
         if snapshot.is_maximized {
-            replacement
-                .maximize()
-                .map_err(|e| WindowManagerError::Operation(e.to_string()))?;
+            if let Err(error) = replacement.maximize() {
+                let _ = replacement.destroy();
+                return Err(WindowManagerError::Operation(error.to_string()));
+            }
         } else if snapshot.is_minimized {
-            replacement
-                .minimize()
-                .map_err(|e| WindowManagerError::Operation(e.to_string()))?;
+            if let Err(error) = replacement.minimize() {
+                let _ = replacement.destroy();
+                return Err(WindowManagerError::Operation(error.to_string()));
+            }
         }
         self.registry.lock().record_focus(window_session_id, true);
         activate_observations(self, window_session_id, &observation_gate);
-        attach_workspace_tracking(&replacement, self, window_session_id)?;
+        if let Err(error) = attach_workspace_tracking(&replacement, self, window_session_id) {
+            let _ = replacement.destroy();
+            return Err(error);
+        }
         if let Ok(updated) = self.registry.lock().status(window_session_id) {
             self.persistence.sync_async(updated);
         }

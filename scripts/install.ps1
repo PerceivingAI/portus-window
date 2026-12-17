@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 $Repo = "PerceivingAI/portus-window"
 $InstallDir = "$env:LOCALAPPDATA\Programs\PortusWindow"
 $SkillsDir = "$env:USERPROFILE\.claude\skills\portus-window"
@@ -17,24 +17,70 @@ try {
 }
 
 $ZipName = "portus-window-windows-x86_64.zip"
-$DownloadUrl = "https://github.com/$Repo/releases/download/$Tag/$ZipName"
-$TempZip = "$env:TEMP\portus-window.zip"
+if ($Tag -eq "latest") {
+    $BaseUrl = "https://github.com/$Repo/releases/latest/download"
+} else {
+    $BaseUrl = "https://github.com/$Repo/releases/download/$Tag"
+}
+$DownloadUrl = "$BaseUrl/$ZipName"
+$ChecksumUrl = "$BaseUrl/SHA256SUMS"
+$TempDir = Join-Path ([IO.Path]::GetTempPath()) ("portus-window-" + [IO.Path]::GetRandomFileName())
+$TempZip = Join-Path $TempDir $ZipName
+$TempChecksums = Join-Path $TempDir "SHA256SUMS"
 
 Write-Host "==> Downloading $ZipName ($Tag)..."
 try {
+    New-Item -ItemType Directory -Force -Path $TempDir | Out-Null
     Invoke-WebRequest -Uri $DownloadUrl -OutFile $TempZip -UseBasicParsing
+    Invoke-WebRequest -Uri $ChecksumUrl -OutFile $TempChecksums -UseBasicParsing
+
+    Write-Host "==> Verifying SHA-256 checksum..."
+    $ExpectedHash = $null
+    foreach ($Line in Get-Content -Path $TempChecksums) {
+        if ($Line -match '^\s*([0-9a-fA-F]{64})\s+(.+?)\s*$') {
+            $EntryName = [IO.Path]::GetFileName($Matches[2].Trim())
+            if ($EntryName -eq $ZipName) {
+                $ExpectedHash = $Matches[1].ToLowerInvariant()
+                break
+            }
+        }
+    }
+    if (-not $ExpectedHash) {
+        throw "No SHA-256 checksum entry found for $ZipName in SHA256SUMS"
+    }
+    $ActualHash = (Get-FileHash -Path $TempZip -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($ActualHash -ne $ExpectedHash) {
+        throw "SHA-256 checksum mismatch for $ZipName (expected $ExpectedHash, got $ActualHash)"
+    }
+
     New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
     Expand-Archive -Path $TempZip -DestinationPath $InstallDir -Force
-    Remove-Item -Path $TempZip -Force
 } catch {
     throw "Release binary download failed: $($_.Exception.Message)"
+} finally {
+    if (Test-Path $TempDir) {
+        Remove-Item -Path $TempDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 # Update User PATH
 $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
-if ($UserPath -notlike "*$InstallDir*") {
-    [Environment]::SetEnvironmentVariable("Path", "$UserPath;$InstallDir", "User")
-    $env:PATH += ";$InstallDir"
+$NormalizedInstall = $InstallDir.TrimEnd('\')
+$PathEntries = @()
+if (-not [string]::IsNullOrWhiteSpace($UserPath)) {
+    $PathEntries = $UserPath -split ';' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+}
+$AlreadyPresent = $false
+foreach ($Entry in $PathEntries) {
+    if ($Entry.Trim().TrimEnd('\').Equals($NormalizedInstall, [StringComparison]::OrdinalIgnoreCase)) {
+        $AlreadyPresent = $true
+        break
+    }
+}
+if (-not $AlreadyPresent) {
+    $NewUserPath = ($PathEntries + $InstallDir) -join ';'
+    [Environment]::SetEnvironmentVariable("Path", $NewUserPath, "User")
+    $env:PATH = if ([string]::IsNullOrWhiteSpace($env:PATH)) { $InstallDir } else { "$env:PATH;$InstallDir" }
     Write-Host "✓ Added $InstallDir to User PATH" -ForegroundColor Green
 }
 

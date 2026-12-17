@@ -15,8 +15,17 @@ case "$ARCH" in
 esac
 
 TAG=$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/' || echo "latest")
+if [[ -z "$TAG" ]]; then
+    TAG="latest"
+fi
 TARBALL="portus-window-linux-${ARCH_SUFFIX}.tar.gz"
-URL="https://github.com/${REPO}/releases/download/${TAG}/${TARBALL}"
+if [[ "$TAG" == "latest" ]]; then
+    BASE_URL="https://github.com/${REPO}/releases/latest/download"
+else
+    BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
+fi
+URL="${BASE_URL}/${TARBALL}"
+CHECKSUM_URL="${BASE_URL}/SHA256SUMS"
 
 TEMP_DIR=$(mktemp -d)
 trap 'rm -rf "$TEMP_DIR"' EXIT
@@ -28,12 +37,44 @@ if ! curl -fsSL "$URL" -o "$TEMP_DIR/$TARBALL" 2>/dev/null; then
     exit 0
 fi
 
+echo "==> Verifying SHA-256 checksum..."
+if ! curl -fsSL "$CHECKSUM_URL" -o "$TEMP_DIR/SHA256SUMS"; then
+    echo "Error: Could not download SHA256SUMS from $CHECKSUM_URL" >&2
+    exit 1
+fi
+EXPECTED_HASH="$(awk -v file="$TARBALL" '
+    {
+        name = $2
+        sub(/^.*\//, "", name)
+        if (name == file) { print $1; exit }
+    }
+' "$TEMP_DIR/SHA256SUMS")"
+if [[ -z "$EXPECTED_HASH" ]]; then
+    echo "Error: No SHA-256 checksum entry found for ${TARBALL}" >&2
+    exit 1
+fi
+if command -v sha256sum >/dev/null 2>&1; then
+    ACTUAL_HASH="$(sha256sum "$TEMP_DIR/$TARBALL" | awk '{print $1}')"
+elif command -v shasum >/dev/null 2>&1; then
+    ACTUAL_HASH="$(shasum -a 256 "$TEMP_DIR/$TARBALL" | awk '{print $1}')"
+else
+    echo "Error: Neither sha256sum nor shasum is available to verify download integrity" >&2
+    exit 1
+fi
+if [[ "${ACTUAL_HASH,,}" != "${EXPECTED_HASH,,}" ]]; then
+    echo "Error: SHA-256 checksum mismatch for ${TARBALL}" >&2
+    echo "  expected: $EXPECTED_HASH" >&2
+    echo "  actual:   $ACTUAL_HASH" >&2
+    exit 1
+fi
+
 tar -xzf "$TEMP_DIR/$TARBALL" -C "$TEMP_DIR"
 
 mkdir -p "$INSTALL_DIR"
-cp "$TEMP_DIR/portus-window" "$INSTALL_DIR/"
-cp "$TEMP_DIR/portus-window-cli" "$INSTALL_DIR/"
-chmod +x "$INSTALL_DIR/portus-window" "$INSTALL_DIR/portus-window-cli"
+install -m 0755 "$TEMP_DIR/portus-window" "$INSTALL_DIR/portus-window.new"
+mv -f "$INSTALL_DIR/portus-window.new" "$INSTALL_DIR/portus-window"
+install -m 0755 "$TEMP_DIR/portus-window-cli" "$INSTALL_DIR/portus-window-cli.new"
+mv -f "$INSTALL_DIR/portus-window-cli.new" "$INSTALL_DIR/portus-window-cli"
 
 echo "✓ Binaries installed to $INSTALL_DIR"
 

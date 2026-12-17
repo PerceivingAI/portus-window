@@ -310,6 +310,11 @@ impl WindowRegistry {
     }
 
     pub fn resolve_target(&self, target: &str) -> Result<String, WindowCoreError> {
+        if target.trim().is_empty() {
+            return Err(WindowCoreError::Validation(
+                "window target must not be empty".to_string(),
+            ));
+        }
         if self.windows.contains_key(target) {
             return Ok(target.to_string());
         }
@@ -559,7 +564,7 @@ impl WindowRegistry {
                 current.drain(0..overflow);
                 record.window.console_errors_truncated = true;
             } else {
-                record.window.console_errors_truncated = source_truncated;
+                record.window.console_errors_truncated |= source_truncated;
             }
             record.window.console_errors = current;
         }

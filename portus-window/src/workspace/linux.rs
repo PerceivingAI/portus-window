@@ -128,13 +128,17 @@ impl LinuxWorkspaceService {
 
     pub fn catalog(&self) -> Result<WorkspaceCatalog, WorkspaceError> {
         let current = self.current_workspace()?;
-        let total = self.desktop_count()?.unwrap_or(1);
+        let total = self
+            .desktop_count()?
+            .unwrap_or(1)
+            .clamp(1, MAX_WORKSPACES as u32);
         let names = self.desktop_names()?.unwrap_or_default();
 
         let mut workspaces = Vec::with_capacity(total as usize);
         for index in 0..total {
             let name = names
                 .get(index as usize)
+                .filter(|name| !name.is_empty())
                 .cloned()
                 .unwrap_or_else(|| format!("Workspace {}", index + 1));
             workspaces.push(WorkspaceInfo {
@@ -177,11 +181,9 @@ impl LinuxWorkspaceService {
         if reply.value.is_empty() {
             return Ok(None);
         }
-        let names = String::from_utf8_lossy(&reply.value)
-            .split('\0')
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect();
+        let decoded = String::from_utf8_lossy(&reply.value);
+        let trimmed = decoded.strip_suffix('\0').unwrap_or(&decoded);
+        let names = trimmed.split('\0').map(str::to_string).collect();
         Ok(Some(names))
     }
 
@@ -225,6 +227,15 @@ impl LinuxWorkspaceService {
         callback: Arc<dyn Fn(WorkspacePlacement) + Send + Sync>,
     ) -> Result<WorkspacePlacement, WorkspaceError> {
         let xid = xid as Window;
+        self.conn
+            .change_window_attributes(
+                xid,
+                &x11rb::protocol::xproto::ChangeWindowAttributesAux::new()
+                    .event_mask(EventMask::PROPERTY_CHANGE),
+            )
+            .map_err(|e| WorkspaceError::Operation(e.to_string()))?
+            .check()
+            .map_err(|e| WorkspaceError::Operation(e.to_string()))?;
         let placement = self.query_window(xid as usize)?;
         let watcher = LinuxWatcher {
             xid,
@@ -255,6 +266,12 @@ impl LinuxWorkspaceService {
         window_session_id: &str,
         index: u32,
     ) -> Result<WorkspacePlacement, WorkspaceError> {
+        let catalog = self.catalog()?;
+        if !catalog.workspaces.iter().any(|ws| ws.index == index) {
+            return Err(WorkspaceError::TargetNotFound(format!(
+                "workspace index {index} does not exist"
+            )));
+        }
         let watcher = self
             .watchers
             .read()
@@ -286,13 +303,35 @@ impl LinuxWorkspaceService {
             .check()
             .map_err(|e| WorkspaceError::Operation(e.to_string()))?;
 
-        let placement = WorkspacePlacement {
-            index: Some(index),
-            all: false,
-        };
-        *watcher.placement.lock() = placement.clone();
-        (watcher.callback)(placement.clone());
-        Ok(placement)
+        let deadline = std::time::Instant::now() + CONFIRMATION_TIMEOUT;
+        let mut guard = watcher.placement.lock().unwrap_or_else(|e| e.into_inner());
+        while guard.index != Some(index) || guard.all {
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                break;
+            }
+            let remaining = deadline.saturating_duration_since(now);
+            let (next_guard, _) = watcher
+                .changed
+                .wait_timeout(guard, remaining)
+                .unwrap_or_else(|e| e.into_inner());
+            guard = next_guard;
+        }
+        if guard.index == Some(index) && !guard.all {
+            return Ok(guard.clone());
+        }
+        drop(guard);
+
+        let verified = self.query_window(watcher.xid as usize)?;
+        if verified.index == Some(index) && !verified.all {
+            *watcher.placement.lock().unwrap_or_else(|e| e.into_inner()) = verified.clone();
+            (watcher.callback)(verified.clone());
+            return Ok(verified);
+        }
+
+        Err(WorkspaceError::Operation(format!(
+            "window '{window_session_id}' did not confirm move to workspace {index}"
+        )))
     }
 }
 

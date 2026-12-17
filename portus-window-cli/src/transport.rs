@@ -56,6 +56,27 @@ pub async fn execute(cli: Cli) -> CliOutcome {
         }
     };
 
+    let expected_uid = unsafe { libc::geteuid() };
+    match stream.peer_cred() {
+        Ok(cred) if cred.uid() == expected_uid => {}
+        Ok(cred) => {
+            return CliOutcome::from_response(Response::error(
+                ErrorCode::DaemonUnavailable,
+                format!(
+                    "refusing to talk to daemon socket owned by uid {} (expected {})",
+                    cred.uid(),
+                    expected_uid
+                ),
+            ));
+        }
+        Err(error) => {
+            return CliOutcome::from_response(Response::error(
+                ErrorCode::DaemonUnavailable,
+                format!("could not verify daemon peer credentials: {error}"),
+            ));
+        }
+    }
+
     execute_on_stream(&mut stream, request, duration, cli.timeout_ms).await
 }
 
@@ -103,7 +124,19 @@ pub async fn execute(cli: Cli) -> CliOutcome {
         }
     };
 
-    let mut client = match timeout(duration, async { ClientOptions::new().open(&pipe_name) }).await
+    const ERROR_PIPE_BUSY: i32 = 231;
+    let mut client = match timeout(duration, async {
+        loop {
+            match ClientOptions::new().open(&pipe_name) {
+                Ok(client) => return Ok(client),
+                Err(error) if error.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
+                    tokio::time::sleep(Duration::from_millis(15)).await;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    })
+    .await
     {
         Ok(Ok(client)) => client,
         Ok(Err(error)) => {

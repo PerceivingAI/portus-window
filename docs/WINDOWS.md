@@ -21,7 +21,7 @@ The host is a persistent Tauri 2 process containing:
 
 ## IPC transport
 
-The host listens on the named pipe `\\.\pipe\portus-window`. Override it with `PORTUS_WINDOW_PIPE` or `PORTUS_WINDOW_SOCKET`, or `--socket`. A plain filename is normalized to `\\.\pipe\<filename>` automatically.
+The host listens on the named pipe `\\.\pipe\portus-window`. Override it with `PORTUS_WINDOW_PIPE` or `PORTUS_WINDOW_SOCKET` (and pass `--socket` or `PORTUS_WINDOW_SOCKET` to `portus-window-cli`). A plain filename is normalized to `\\.\pipe\<filename>` automatically.
 
 - The server creates its first pipe instance at startup with `first_pipe_instance(true)`. Each accepted client gets its own async worker task, and the next pipe instance is prepared immediately, so multiple CLI invocations can run concurrently.
 - Requests and responses are newline-terminated JSON frames, bounded at 64 KB, using protocol v7 only. Older protocol versions are rejected; there is no compatibility parsing.

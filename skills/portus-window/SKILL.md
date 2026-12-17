@@ -56,15 +56,17 @@ Example:
 ]
 ```
 
-The command supports up to 32 windows per request and returns the created `window_session_id` values. Use `apply` when declarative reconciliation/update/prune behavior is required.### A. Declarative Workspace Management (`apply` / `export`)
-Apply or export entire multi-window environments idempotently in a single turn. `apply -f FILE` reads a file; `apply -` or omitted `-f` reads STDIN. Add `--prune` to close active windows absent from the spec.
+The command supports up to 32 windows per request and returns the created `window_session_id` values. Use `apply` when declarative reconciliation/update/prune behavior is required.
+
+### A. Declarative Workspace Management (`apply` / `export`)
+Apply or export entire multi-window environments idempotently in a single turn. `apply -f FILE` reads a file; `apply -f -` or omitted `-f` reads STDIN. Add `--prune` to close active windows absent from the spec.
 
 ```bash
 # Apply layout from file:
 portus-window-cli apply -f layout.json [--prune]
 
 # Apply layout from STDIN pipe:
-cat << 'EOF' | portus-window-cli apply -
+cat << 'EOF' | portus-window-cli apply -f -
 {
   "version": 1,
   "windows": [
@@ -140,7 +142,7 @@ portus-window-cli record <TARGET> --out /path/to/video.mp4 [--duration-seconds 3
 Execute atomic batches of ordered typed DOM interactions. This command is available only for ordinary web windows; it does not control local-media windows or YouTube/web-video playback. Use `fill` with a `value` for text input; `type_text` is not a supported action kind:
 
 ```bash
-portus-window-cli interact <TARGET> \
+portus-window-cli --timeout-ms 10000 interact <TARGET> \
   --action '{"kind":"wait_for_selector","selector":"#search-input"}' \
   --action '{"kind":"fill","selector":"#search-input","value":"query text"}' \
   --action '{"kind":"press_key","key":"Enter","selector":"#search-input"}' \
@@ -198,7 +200,8 @@ Request and manage brokered browser credentials. For the on-demand browser-crede
 portus-window-cli auth-session request --window <WINDOW_SESSION_ID> --browser <firefox|chromium|chrome|brave> [--scope <once|session|remembered>] [--reason "<REASON>"]
 portus-window-cli auth-session status --window <WINDOW_SESSION_ID>
 portus-window-cli auth-session status --domain <DOMAIN>
-portus-window-cli auth-session apply --window <GRANT_WINDOW_ID_OR_DOMAIN> --window-session-id <DESTINATION_WINDOW_SESSION_ID>
+portus-window-cli auth-session apply --window <GRANT_WINDOW_SESSION_ID> --window-session-id <DESTINATION_WINDOW_SESSION_ID>
+portus-window-cli auth-session apply --domain <DOMAIN> --window-session-id <DESTINATION_WINDOW_SESSION_ID>
 portus-window-cli auth-session revoke --window <WINDOW_SESSION_ID>
 portus-window-cli auth-session revoke --domain <DOMAIN>
 ```
@@ -244,7 +247,7 @@ Linux/X11 remains **0-based**: `0` is the first desktop, `1` is the second, `2` 
 
 Always use `portus-window-cli workspaces` to inspect the available catalog before targeting an index when the desktop count is unknown. For example, on Windows with three desktops, `--workspace 1` targets Desktop 1, `--workspace 2` targets Desktop 2, and `--workspace 3` targets Desktop 3.
 
-### H. Agent Usage Rules
+### I. Agent Usage Rules
 
 - `auth-session request --window <WINDOW_SESSION_ID>` is the on-demand path for asking the user to allow browser credentials on an already-open window. The consent modal is rendered on that target window and only the user can approve it.
 
@@ -256,7 +259,7 @@ Always use `portus-window-cli workspaces` to inspect the available catalog befor
 - Local media must be opened as a filesystem path; `file://` URLs are rejected.
 - For local video, the Portus-owned controls are authoritative: the video surface toggles play/pause, the custom bar provides play/pause, seek, mute/volume, and fullscreen, and controls auto-hide after 2 seconds while playing. Do not rely on native browser media controls.
 
-### I. Configuration & Persistent History
+### J. Configuration & Persistent History
 ```bash
 # List virtual desktops / workspaces:
 portus-window-cli workspaces
@@ -304,6 +307,6 @@ portus-window-cli config --set retention_days=<1..3650|null>
 ## 5. Security & Isolation Boundaries
 
 - **Web Security**: Top-level remote content is strictly `http://` or `https://`. Generic `file://` URLs and unsupported schemes (`ftp://`) are denied.
-- **Local Media Admission**: Local files are passed as explicit filesystem paths. Media is validated as passive content (PNG, JPEG, GIF, WebP, MP4, WebM, WAV, FLAC), served over isolated `portus-media://` tokens, and revoked on window cleanup.
+- **Local Media Admission**: Local files are passed as explicit filesystem paths. Media is validated as passive content (PNG, JPEG, GIF, WebP, MP4, WebM, WAV, FLAC), served over isolated per-window tokens (`portus-media://` on Windows, loopback `127.0.0.1` HTTP on Linux), and revoked on window cleanup.
 - **Profile Isolation**: `--profile <NAME>` creates an isolated browser storage tier under `%LOCALAPPDATA%\portus-window\profiles\<NAME>\` (Windows) or `~/.local/share/portus-window/profiles/<NAME>/` (Linux).
 - **Zero Secret Leakage**: Raw browser cookies, auth tokens, and session headers are never printed in CLI outputs, stored in SQLite, or logged.

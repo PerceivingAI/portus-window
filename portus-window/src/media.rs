@@ -233,13 +233,33 @@ impl MediaAuthority {
                     })?
                     .port();
                 let registry = Arc::clone(&self.registry);
+                let active_connections = Arc::new(std::sync::atomic::AtomicUsize::new(0));
                 let thread = std::thread::Builder::new()
                     .name("portus-media".to_string())
                     .spawn(move || {
+                        const MAX_MEDIA_HTTP_CONNECTIONS: usize = 32;
                         for stream in listener.incoming() {
                             let Ok(stream) = stream else { break };
+                            let prev = active_connections
+                                .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                            if prev >= MAX_MEDIA_HTTP_CONNECTIONS {
+                                active_connections
+                                    .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+                                drop(stream);
+                                continue;
+                            }
                             let registry = Arc::clone(&registry);
-                            std::thread::spawn(move || handle_http_connection(stream, registry));
+                            let counter = Arc::clone(&active_connections);
+                            if std::thread::Builder::new()
+                                .spawn(move || {
+                                    handle_http_connection(stream, registry);
+                                    counter.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+                                })
+                                .is_err()
+                            {
+                                active_connections
+                                    .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+                            }
                         }
                     })
                     .map_err(|error| {
@@ -300,12 +320,40 @@ impl MediaAuthority {
     }
 }
 #[cfg(target_os = "linux")]
-fn handle_http_connection(mut stream: TcpStream, registry: Arc<Mutex<MediaRegistry>>) {
-    let mut reader = BufReader::new(&mut stream);
+fn read_bounded_line<R: std::io::BufRead>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> std::io::Result<Option<String>> {
+    use std::io::Read;
+
+    let mut limited = reader.take((max_bytes + 1) as u64);
     let mut line = String::new();
-    if reader.read_line(&mut line).is_err() {
-        return;
+    let count = limited.read_line(&mut line)?;
+    if count == 0 {
+        return Ok(None);
     }
+    if line.len() > max_bytes {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "HTTP header line exceeded maximum length",
+        ));
+    }
+    Ok(Some(line))
+}
+
+#[cfg(target_os = "linux")]
+fn handle_http_connection(mut stream: TcpStream, registry: Arc<Mutex<MediaRegistry>>) {
+    const MAX_HEADER_LINE_BYTES: usize = 8192;
+    const MAX_HEADER_COUNT: usize = 64;
+
+    let timeout = Some(std::time::Duration::from_secs(5));
+    let _ = stream.set_read_timeout(timeout);
+    let _ = stream.set_write_timeout(timeout);
+
+    let mut reader = BufReader::new(&mut stream);
+    let Ok(Some(line)) = read_bounded_line(&mut reader, MAX_HEADER_LINE_BYTES) else {
+        return;
+    };
     let parts: Vec<&str> = line.split_whitespace().collect();
     if parts.len() < 2 {
         return;
@@ -321,6 +369,7 @@ fn handle_http_connection(mut stream: TcpStream, registry: Arc<Mutex<MediaRegist
                 "text/plain",
                 b"method not allowed",
                 false,
+                None,
                 None,
             );
             return;
@@ -339,6 +388,7 @@ fn handle_http_connection(mut stream: TcpStream, registry: Arc<Mutex<MediaRegist
             b"not found",
             method == Method::HEAD,
             None,
+            None,
         );
         return;
     }
@@ -352,19 +402,23 @@ fn handle_http_connection(mut stream: TcpStream, registry: Arc<Mutex<MediaRegist
             b"not found",
             method == Method::HEAD,
             None,
+            None,
         );
         return;
     };
     let mut range = None;
-    for header_line in reader.lines().map_while(Result::ok) {
+    for _ in 0..MAX_HEADER_COUNT {
+        let Ok(Some(header_line)) = read_bounded_line(&mut reader, MAX_HEADER_LINE_BYTES) else {
+            break;
+        };
+        let header_line = header_line.trim_end_matches(['\r', '\n']);
         if header_line.is_empty() {
             break;
         }
-        if let Some(value) = header_line
-            .strip_prefix("Range:")
-            .or_else(|| header_line.strip_prefix("range:"))
-        {
-            range = Some(value.trim().to_string());
+        if let Some((name, value)) = header_line.split_once(':') {
+            if name.eq_ignore_ascii_case("range") {
+                range = Some(value.trim().to_string());
+            }
         }
     }
     let uri = format!("http://127.0.0.1/{token}/{route}");
@@ -398,6 +452,10 @@ fn handle_http_connection(mut stream: TcpStream, registry: Arc<Mutex<MediaRegist
         .headers()
         .get(header::CONTENT_RANGE)
         .and_then(|v| v.to_str().ok());
+    let content_security_policy = response
+        .headers()
+        .get("content-security-policy")
+        .and_then(|v| v.to_str().ok());
     let _ = write_http_response(
         &mut stream,
         status,
@@ -406,10 +464,12 @@ fn handle_http_connection(mut stream: TcpStream, registry: Arc<Mutex<MediaRegist
         response.body(),
         method == Method::HEAD,
         content_range,
+        content_security_policy,
     );
 }
 
 #[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
 fn write_http_response(
     stream: &mut TcpStream,
     status: u16,
@@ -418,11 +478,15 @@ fn write_http_response(
     body: &[u8],
     head_only: bool,
     content_range: Option<&str>,
+    content_security_policy: Option<&str>,
 ) -> Result<(), std::io::Error> {
     let range = content_range
         .map(|value| format!("Content-Range: {value}\r\n"))
         .unwrap_or_default();
-    let headers = format!("HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n{range}Connection: close\r\n\r\n", body.len());
+    let csp = content_security_policy
+        .map(|value| format!("Content-Security-Policy: {value}\r\n"))
+        .unwrap_or_default();
+    let headers = format!("HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n{csp}{range}Connection: close\r\n\r\n", body.len());
     stream.write_all(headers.as_bytes())?;
     if !head_only {
         stream.write_all(body)?;
@@ -524,6 +588,14 @@ fn classify_media(path: &Path, header: &[u8]) -> Option<ClassifiedMedia> {
 }
 
 pub fn validate_presentation_navigation(url: &url::Url, token: &str) -> bool {
+    validate_presentation_navigation_with_port(url, token, None)
+}
+
+pub fn validate_presentation_navigation_with_port(
+    url: &url::Url,
+    token: &str,
+    expected_port: Option<u16>,
+) -> bool {
     let is_custom_scheme = url.scheme() == MEDIA_SCHEME
         && url.host_str() == Some("localhost")
         && url.path() == format!("/{token}/view");
@@ -533,9 +605,13 @@ pub fn validate_presentation_navigation(url: &url::Url, token: &str) -> bool {
     #[cfg(target_os = "linux")]
     let is_loopback = url.scheme() == "http"
         && url.host_str() == Some("127.0.0.1")
+        && expected_port.map_or(true, |port| url.port() == Some(port))
         && url.path() == format!("/{token}/view");
     #[cfg(not(target_os = "linux"))]
-    let is_loopback = false;
+    let is_loopback = {
+        let _ = expected_port;
+        false
+    };
     (is_custom_scheme || is_webview2_custom || is_loopback || url.as_str() == "about:blank")
         && url.query().is_none()
         && url.fragment().is_none()
@@ -609,7 +685,11 @@ fn serve_content(admitted: &AdmittedMedia, request: &Request<Vec<u8>>) -> Respon
         None if admitted.info.content_kind == ContentKind::Image => (0, total - 1),
         None => (0, total.saturating_sub(1).min(MAX_MEDIA_RESPONSE_BYTES - 1)),
     };
-    let capped = cap_range(selection.0, selection.1);
+    let capped = if explicit_range.is_none() && admitted.info.content_kind == ContentKind::Image {
+        selection
+    } else {
+        cap_range(selection.0, selection.1)
+    };
     let partial = explicit_range.is_some() || capped.1 + 1 < total;
     let length = capped.1 - capped.0 + 1;
 

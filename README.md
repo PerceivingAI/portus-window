@@ -42,7 +42,7 @@ Wayland is not currently supported.
 
 ## Quick start
 
-````bash
+```bash
 # Start the host (or let your session autostart it)
 portus-window &
 

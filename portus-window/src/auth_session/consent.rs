@@ -122,8 +122,9 @@ impl AuthConsentController {
             .map(|(token, _)| token.clone())
             .collect::<Vec<_>>();
         for token in tokens {
+            let target_window_id = target_window_id_for_token(self, &token);
             self.cancel_if_pending(&token);
-            if let Some(target_window_id) = target_window_id_for_token(self, &token) {
+            if let Some(target_window_id) = target_window_id {
                 if let Some(window) = self.app.get_webview_window(&target_window_id) {
                     let _ = remove_consent_overlay(&window);
                 }

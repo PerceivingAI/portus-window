@@ -123,17 +123,15 @@ impl WindowManager {
 
     fn attach_window_events(self: &Arc<Self>, window: &WebviewWindow, window_session_id: &str) {
         let event_window_id = window_session_id.to_string();
+        let control = Arc::new(WindowEventControl::default());
+        self.window_event_controls
+            .lock()
+            .insert(event_window_id.clone(), Arc::clone(&control));
         let weak_manager = Arc::downgrade(self);
         window.on_window_event(move |event| {
             let Some(manager) = weak_manager.upgrade() else {
                 return;
             };
-            let control = manager
-                .window_event_controls
-                .lock()
-                .get(&event_window_id)
-                .cloned()
-                .unwrap_or_default();
             match event {
                 WindowEvent::Focused(focused) => {
                     manager
@@ -294,6 +292,9 @@ impl WindowManager {
     }
 
     fn refresh_all_workspaces(&self) -> Result<(), WindowManagerError> {
+        if self.workspace.is_none() {
+            return Ok(());
+        }
         let ids: Vec<String> = self
             .registry
             .lock()
@@ -403,8 +404,10 @@ fn attach_workspace_tracking(
     manager: &Arc<WindowManager>,
     window_session_id: &str,
 ) -> Result<(), WindowManagerError> {
+    let Some(service) = manager.workspace.as_ref().map(Arc::clone) else {
+        return Ok(());
+    };
     let handle_id = platform_window_id(window)?;
-    let service = Arc::clone(manager.workspace_service()?);
     let weak_manager = Arc::downgrade(manager);
     let tracked_id = window_session_id.to_string();
     let callback_id = tracked_id.clone();
@@ -428,8 +431,11 @@ fn refresh_workspace_for_window(
     manager: &WindowManager,
     window_session_id: &str,
 ) -> Result<(), WindowManagerError> {
+    let Some(service) = manager.workspace.as_ref() else {
+        return Ok(());
+    };
     let handle_id = platform_window_id(window)?;
-    let placement = manager.workspace_service()?.query_window(handle_id)?;
+    let placement = service.query_window(handle_id)?;
     let updated = manager.registry.lock().record_workspace(
         window_session_id,
         placement.index,
@@ -439,8 +445,16 @@ fn refresh_workspace_for_window(
     Ok(())
 }
 
-fn prune_web_cache(_window: &WebviewWindow) -> Result<(), String> {
-    Ok(())
+fn prune_web_cache(window: &WebviewWindow) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        crate::linux_webkit::clear_web_cache(window)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = window;
+        Ok(())
+    }
 }
 
 fn record_or_buffer(
