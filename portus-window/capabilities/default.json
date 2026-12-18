@@ -1,11 +1,6 @@
 {
   "identifier": "default",
-  "description": "Minimal core permissions for Portus Window content webviews",
+  "description": "No Tauri JS IPC permissions for Portus Window content webviews",
   "windows": ["wsess_*"],
-  "permissions": [
-    "core:path:default",
-    "core:event:default",
-    "core:window:default",
-    "core:webview:default"
-  ]
+  "permissions": []
 }
