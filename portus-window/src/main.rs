@@ -20,7 +20,6 @@ fn main() {
     }
 
     let socket_path = std::env::var("PORTUS_WINDOW_SOCKET")
-        .or_else(|_| std::env::var("PORTUS_WINDOW_PIPE"))
         .map(PathBuf::from)
         .unwrap_or_else(|_| default_ipc_path());
 

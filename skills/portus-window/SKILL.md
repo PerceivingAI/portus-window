@@ -33,7 +33,7 @@ keywords:
 Portus Window runs natively on both **Windows** and **Linux**:
 
 - **Linux (X11 / i3)**: Communicates over per-user Unix domain socket `$XDG_RUNTIME_DIR/portus-window.socket` (fallback `/tmp/portus-window-<uid>/portus-window.socket`; override via `PORTUS_WINDOW_SOCKET`).
-- **Windows (10 / 11)**: Communicates over per-user Windows Named Pipe `\\.\pipe\portus-window-<user-sid>` (override via `PORTUS_WINDOW_PIPE` or `PORTUS_WINDOW_SOCKET`).
+- **Windows (10 / 11)**: Communicates over per-user Windows Named Pipe `\\.\pipe\portus-window-<user-sid>` (override via `PORTUS_WINDOW_SOCKET`).
 - **Protocol**: Protocol v7 newline-delimited JSON frames up to $64\,\text{KB}$ (`MAX_FRAME_BYTES`).
 
 ---

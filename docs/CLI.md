@@ -9,7 +9,7 @@ portus-window-cli [OPTIONS] <COMMAND> [COMMAND_OPTIONS]
 
 --socket <PATH>      Unix domain socket (Linux) or named pipe (Windows) of the host.
                      Default: $XDG_RUNTIME_DIR/portus-window.socket (or /tmp/portus-window-<uid>/portus-window.socket) on Linux, or \\.\pipe\portus-window-<user-sid> on Windows.
-                     Also settable through PORTUS_WINDOW_SOCKET (and PORTUS_WINDOW_PIPE on Windows).
+                     Also settable through PORTUS_WINDOW_SOCKET.
 --timeout-ms <MS>    Global IPC timeout in milliseconds (default 5000, minimum 1).
 ```
 
