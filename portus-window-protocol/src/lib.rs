@@ -859,9 +859,161 @@ pub fn decode_frame<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, FrameError> 
     serde_json::from_slice(trimmed).map_err(|error| FrameError::InvalidJson(error.to_string()))
 }
 
+#[cfg(unix)]
+pub fn default_ipc_path() -> std::path::PathBuf {
+    if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") {
+        let dir = std::path::PathBuf::from(runtime_dir);
+        if !dir.as_os_str().is_empty() && dir.is_absolute() {
+            return dir.join("portus-window.socket");
+        }
+    }
+    let uid = unsafe { libc::geteuid() };
+    std::path::PathBuf::from(format!("/tmp/portus-window-{uid}/portus-window.socket"))
+}
+
+#[cfg(windows)]
+pub fn current_user_sid() -> std::io::Result<String> {
+    use std::ffi::c_void;
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
+    use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)
+            .map_err(|error| std::io::Error::other(format!("OpenProcessToken failed: {error}")))?;
+        let sid_result = (|| -> std::io::Result<String> {
+            let mut required_len = 0_u32;
+            let _ = GetTokenInformation(token, TokenUser, None, 0, &mut required_len);
+            if required_len == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let mut buffer = vec![0_u8; required_len as usize];
+            GetTokenInformation(
+                token,
+                TokenUser,
+                Some(buffer.as_mut_ptr().cast::<c_void>()),
+                required_len,
+                &mut required_len,
+            )
+            .map_err(|error| {
+                std::io::Error::other(format!("GetTokenInformation failed: {error}"))
+            })?;
+            let token_user = &*(buffer.as_ptr().cast::<TOKEN_USER>());
+            let mut sid_string = PWSTR::null();
+            ConvertSidToStringSidW(token_user.User.Sid, &mut sid_string).map_err(|error| {
+                std::io::Error::other(format!("ConvertSidToStringSidW failed: {error}"))
+            })?;
+            let sid_rust = sid_string
+                .to_string()
+                .map_err(|error| std::io::Error::other(format!("invalid SID string: {error}")));
+            let _ = LocalFree(HLOCAL(sid_string.0.cast::<c_void>()));
+            sid_rust
+        })();
+        let _ = CloseHandle(token);
+        sid_result
+    }
+}
+
+#[cfg(windows)]
+pub fn verify_windows_handle_owned_by_current_user(
+    raw_handle: std::os::windows::io::RawHandle,
+) -> std::io::Result<()> {
+    use std::ffi::c_void;
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::{HANDLE, HLOCAL, LocalFree};
+    use windows::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, GetSecurityInfo, SE_KERNEL_OBJECT,
+    };
+    use windows::Win32::Security::{OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID};
+
+    let expected_sid = current_user_sid()?;
+    unsafe {
+        let mut owner_sid = PSID::default();
+        let mut security_descriptor = PSECURITY_DESCRIPTOR::default();
+        let status = GetSecurityInfo(
+            HANDLE(raw_handle),
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            Some(&mut owner_sid),
+            None,
+            None,
+            None,
+            Some(&mut security_descriptor),
+        );
+        if status.is_err() {
+            return Err(std::io::Error::other(format!(
+                "GetSecurityInfo failed: {status:?}"
+            )));
+        }
+        let owner_result = (|| -> std::io::Result<String> {
+            let mut sid_string = PWSTR::null();
+            ConvertSidToStringSidW(owner_sid, &mut sid_string).map_err(|error| {
+                std::io::Error::other(format!("ConvertSidToStringSidW failed: {error}"))
+            })?;
+            let sid_rust = sid_string
+                .to_string()
+                .map_err(|error| std::io::Error::other(format!("invalid owner SID: {error}")));
+            let _ = LocalFree(HLOCAL(sid_string.0.cast::<c_void>()));
+            sid_rust
+        })();
+        if !security_descriptor.0.is_null() {
+            let _ = LocalFree(HLOCAL(security_descriptor.0));
+        }
+        let actual_sid = owner_result?;
+        if actual_sid != expected_sid {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!(
+                    "named pipe is owned by SID '{actual_sid}', expected current user '{expected_sid}'"
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+pub fn default_ipc_path() -> std::path::PathBuf {
+    let suffix = current_user_sid()
+        .or_else(|_| {
+            std::env::var("USERNAME")
+                .map(|name| {
+                    name.chars()
+                        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                        .collect::<String>()
+                })
+                .map_err(std::io::Error::other)
+        })
+        .ok()
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "user".to_string());
+    std::path::PathBuf::from(format!(r"\\.\pipe\portus-window-{suffix}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_ipc_path_is_user_scoped() {
+        let path = default_ipc_path();
+        let text = path.to_string_lossy();
+        #[cfg(windows)]
+        {
+            assert!(
+                text.starts_with(r"\\.\pipe\portus-window-S-"),
+                "expected SID-scoped named pipe, got {text}"
+            );
+        }
+        #[cfg(unix)]
+        {
+            assert!(text.ends_with("portus-window.socket"));
+            assert_ne!(text, "/tmp/portus-window.socket");
+        }
+    }
 
     #[test]
     fn ping_encodes_to_valid_newline_terminated_frame() {

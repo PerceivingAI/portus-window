@@ -5,7 +5,7 @@ use portus_window::{
     serve,
     workspace::WorkspaceService,
     AuthConsentController, AuthenticatedSessionAuthority, DaemonHandler, DatabaseService,
-    MediaAuthority, SocketCleanup, WebProfile, WebVideoAuthority, WindowManager, DEFAULT_IPC_PATH,
+    MediaAuthority, SocketCleanup, WebProfile, WebVideoAuthority, WindowManager, default_ipc_path,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -22,7 +22,7 @@ fn main() {
     let socket_path = std::env::var("PORTUS_WINDOW_SOCKET")
         .or_else(|_| std::env::var("PORTUS_WINDOW_PIPE"))
         .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(DEFAULT_IPC_PATH));
+        .unwrap_or_else(|_| default_ipc_path());
 
     let media = Arc::new(MediaAuthority::new());
     let media_protocol = Arc::clone(&media);

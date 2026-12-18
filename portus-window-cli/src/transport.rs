@@ -37,14 +37,18 @@ pub async fn execute(cli: Cli) -> CliOutcome {
         }
     };
 
-    let mut stream = match timeout(duration, UnixStream::connect(&cli.socket)).await {
+    let socket = cli
+        .socket
+        .unwrap_or_else(portus_window_protocol::default_ipc_path);
+
+    let mut stream = match timeout(duration, UnixStream::connect(&socket)).await {
         Ok(Ok(stream)) => stream,
         Ok(Err(error)) => {
             return CliOutcome::from_response(Response::error(
                 ErrorCode::DaemonUnavailable,
                 format!(
                     "could not connect to daemon at '{}': {error}",
-                    cli.socket.display()
+                    socket.display()
                 ),
             ));
         }
@@ -110,13 +114,16 @@ pub async fn execute(cli: Cli) -> CliOutcome {
         }
     };
 
+    use std::os::windows::io::AsRawHandle;
+    let socket = cli
+        .socket
+        .unwrap_or_else(portus_window_protocol::default_ipc_path);
     let pipe_name = {
-        let s = cli.socket.to_string_lossy();
+        let s = socket.to_string_lossy();
         if s.starts_with(r"\\.\pipe\") {
             s.into_owned()
         } else {
-            let file_name = cli
-                .socket
+            let file_name = socket
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("portus-window");
@@ -152,6 +159,15 @@ pub async fn execute(cli: Cli) -> CliOutcome {
             ));
         }
     };
+
+    if let Err(error) =
+        portus_window_protocol::verify_windows_handle_owned_by_current_user(client.as_raw_handle())
+    {
+        return CliOutcome::from_response(Response::error(
+            ErrorCode::DaemonUnavailable,
+            format!("refusing to talk to daemon named pipe '{pipe_name}': {error}"),
+        ));
+    }
 
     execute_on_stream(&mut client, request, duration, cli.timeout_ms).await
 }

@@ -13,13 +13,7 @@ use tokio::sync::Semaphore;
 const MAX_CONCURRENT_IPC_CONNECTIONS: usize = 64;
 const IPC_FRAME_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
-pub const DEFAULT_SOCKET_PATH: &str = "/tmp/portus-window.socket";
-pub const DEFAULT_PIPE_PATH: &str = r"\\.\pipe\portus-window";
-
-#[cfg(unix)]
-pub const DEFAULT_IPC_PATH: &str = DEFAULT_SOCKET_PATH;
-#[cfg(windows)]
-pub const DEFAULT_IPC_PATH: &str = DEFAULT_PIPE_PATH;
+pub use portus_window_protocol::default_ipc_path;
 
 #[derive(Debug)]
 pub enum PlatformListener {
@@ -93,10 +87,45 @@ impl SocketCleanup {
 
 #[cfg(unix)]
 pub fn bind_listener(path: &Path) -> io::Result<PlatformListener> {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+        if !parent.as_os_str().is_empty() && parent != Path::new("/") {
+            match std::fs::symlink_metadata(parent) {
+                Ok(metadata) => {
+                    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            format!(
+                                "socket parent '{}' must be a real directory",
+                                parent.display()
+                            ),
+                        ));
+                    }
+                    if parent != Path::new("/tmp") {
+                        let current_uid = unsafe { libc::geteuid() };
+                        if metadata.uid() != current_uid {
+                            return Err(io::Error::new(
+                                io::ErrorKind::PermissionDenied,
+                                format!(
+                                    "socket parent '{}' is not owned by current user",
+                                    parent.display()
+                                ),
+                            ));
+                        }
+                        if metadata.permissions().mode() & 0o077 != 0 {
+                            std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
+                        }
+                    }
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    let mut builder = std::fs::DirBuilder::new();
+                    builder.recursive(true).mode(0o700);
+                    builder.create(parent)?;
+                }
+                Err(error) => return Err(error),
+            }
+        }
     }
 
     recover_stale_socket(path)?;
@@ -142,51 +171,14 @@ fn create_named_pipe_server(
 ) -> io::Result<tokio::net::windows::named_pipe::NamedPipeServer> {
     use std::ffi::c_void;
     use tokio::net::windows::named_pipe::ServerOptions;
-    use windows::core::{PCWSTR, PWSTR};
-    use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{HLOCAL, LocalFree};
     use windows::Win32::Security::Authorization::{
-        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-        SDDL_REVISION_1,
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
     };
-    use windows::Win32::Security::{
-        GetTokenInformation, TokenUser, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY,
-        TOKEN_USER,
-    };
-    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 
-    let user_sid = unsafe {
-        let mut token = HANDLE::default();
-        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)
-            .map_err(|error| io::Error::other(format!("OpenProcessToken failed: {error}")))?;
-        let sid_result = (|| -> io::Result<String> {
-            let mut required_len = 0_u32;
-            let _ = GetTokenInformation(token, TokenUser, None, 0, &mut required_len);
-            if required_len == 0 {
-                return Err(io::Error::last_os_error());
-            }
-            let mut buffer = vec![0_u8; required_len as usize];
-            GetTokenInformation(
-                token,
-                TokenUser,
-                Some(buffer.as_mut_ptr().cast::<c_void>()),
-                required_len,
-                &mut required_len,
-            )
-            .map_err(|error| io::Error::other(format!("GetTokenInformation failed: {error}")))?;
-            let token_user = &*(buffer.as_ptr().cast::<TOKEN_USER>());
-            let mut sid_string = PWSTR::null();
-            ConvertSidToStringSidW(token_user.User.Sid, &mut sid_string).map_err(|error| {
-                io::Error::other(format!("ConvertSidToStringSidW failed: {error}"))
-            })?;
-            let sid_rust = sid_string
-                .to_string()
-                .map_err(|error| io::Error::other(format!("invalid SID string: {error}")));
-            let _ = LocalFree(HLOCAL(sid_string.0.cast::<c_void>()));
-            sid_rust
-        })();
-        let _ = CloseHandle(token);
-        sid_result?
-    };
+    let user_sid = portus_window_protocol::current_user_sid()?;
 
     let sddl = format!("D:P(A;;GA;;;{user_sid})\0");
     let sddl_wide: Vec<u16> = sddl.encode_utf16().collect();

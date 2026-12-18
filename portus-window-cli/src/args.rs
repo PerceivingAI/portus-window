@@ -4,11 +4,6 @@ use portus_window_protocol::{
 };
 use std::path::PathBuf;
 
-#[cfg(unix)]
-pub const DEFAULT_SOCKET_PATH: &str = "/tmp/portus-window.socket";
-#[cfg(windows)]
-pub const DEFAULT_SOCKET_PATH: &str = r"\\.\pipe\portus-window";
-
 #[derive(Parser, Debug)]
 #[command(
     name = "portus-window-cli",
@@ -19,10 +14,9 @@ pub struct Cli {
     #[arg(
         long,
         env = "PORTUS_WINDOW_SOCKET",
-        default_value = DEFAULT_SOCKET_PATH,
-        help = "Unix domain socket or Windows named pipe path for communication with the host daemon"
+        help = "Unix domain socket or Windows named pipe path for communication with the host daemon (defaults to a per-user runtime path)"
     )]
-    pub socket: PathBuf,
+    pub socket: Option<PathBuf>,
 
     #[arg(
         long,

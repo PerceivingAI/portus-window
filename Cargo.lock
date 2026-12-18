@@ -2429,9 +2429,11 @@ dependencies = [
 name = "portus-window-protocol"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
  "thiserror 2.0.19",
+ "windows 0.58.0",
 ]
 
 [[package]]

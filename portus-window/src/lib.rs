@@ -22,7 +22,7 @@ pub use database::DatabaseService;
 pub use handler::{CommandHandler, DaemonHandler};
 pub use ipc::{
     bind_listener, handle_connection, read_frame, serve, FrameReadError, PlatformListener,
-    SocketCleanup, DEFAULT_IPC_PATH, DEFAULT_PIPE_PATH, DEFAULT_SOCKET_PATH,
+    SocketCleanup, default_ipc_path,
 };
 pub use media::MediaAuthority;
 pub use tauri_window::WindowManager;
