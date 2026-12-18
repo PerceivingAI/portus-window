@@ -17,8 +17,11 @@ echo "==> Installing Portus Window for Linux..."
 ARCH="$(uname -m)"
 case "$ARCH" in
     x86_64) ARCH_SUFFIX="x86_64" ;;
-    aarch64|arm64) ARCH_SUFFIX="aarch64" ;;
-    *) echo "Unsupported architecture: $ARCH" >&2; exit 1 ;;
+    *)
+        echo "Error: Unsupported architecture '$ARCH' (precompiled Linux releases currently support x86_64 only)." >&2
+        echo "To build from source, install Rust + GTK/WebKitGTK dev dependencies and run: cargo build --release --workspace --locked" >&2
+        exit 1
+        ;;
 esac
 
 TAG=$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/' || echo "latest")
@@ -38,10 +41,10 @@ TEMP_DIR=$(mktemp -d)
 trap 'rm -rf "$TEMP_DIR"' EXIT
 
 echo "==> Downloading ${TARBALL} (${TAG})..."
-if ! curl -fsSL "$URL" -o "$TEMP_DIR/$TARBALL" 2>/dev/null; then
-    echo "Precompiled release binary not found at $URL. Building from repository via cargo..."
-    cargo install --git "https://github.com/${REPO}.git" portus-window portus-window-cli
-    exit 0
+if ! curl -fsSL "$URL" -o "$TEMP_DIR/$TARBALL"; then
+    echo "Error: Could not download precompiled release archive from $URL" >&2
+    echo "If you want to build from source instead, see https://github.com/${REPO}" >&2
+    exit 1
 fi
 
 echo "==> Verifying SHA-256 checksum..."

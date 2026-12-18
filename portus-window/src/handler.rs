@@ -388,7 +388,7 @@ fn handle_auth_session(handler: &DaemonHandler, action: AuthSessionAction) -> Re
         };
         return match handler.auth_webkit.apply(&grant_target, window_session_id) {
             Ok(result) => ok(result),
-            Err(error) => Response::error(ErrorCode::Internal, error.to_string()),
+            Err(error) => Response::error(ErrorCode::AuthSessionFailed, error.to_string()),
         };
     }
 
@@ -408,7 +408,7 @@ fn handle_auth_session(handler: &DaemonHandler, action: AuthSessionAction) -> Re
         };
         if let Err(error) = handler.auth_consent.present(&target) {
             let _ = handler.auth_authority.deny(&target);
-            return Response::error(ErrorCode::Internal, error.to_string());
+            return Response::error(ErrorCode::AuthSessionFailed, error.to_string());
         }
     }
 
@@ -420,7 +420,7 @@ fn handle_auth_session(handler: &DaemonHandler, action: AuthSessionAction) -> Re
             AuthSessionTarget::Domain { domain } => AuthGrantTarget::Domain(domain.clone()),
         };
         if let Err(error) = handler.auth_webkit.revoke(&target) {
-            return Response::error(ErrorCode::Internal, error.to_string());
+            return Response::error(ErrorCode::AuthSessionFailed, error.to_string());
         }
     }
     ok(result)
