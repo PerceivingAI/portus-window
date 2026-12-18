@@ -101,7 +101,6 @@ impl WindowManager {
         let page_weak = Arc::downgrade(self);
         let page_gate = Arc::clone(&observation_gate);
         let page_window_id = window_session_id.clone();
-        let consent_weak = Arc::downgrade(self);
 
         let window = WebviewWindowBuilder::new(
             &self.app,
@@ -115,20 +114,7 @@ impl WindowManager {
         .focused(false)
         .visible(false)
         .initialization_script(CONSOLE_INIT_SCRIPT)
-        .on_navigation({
-            let consent_weak = consent_weak.clone();
-            let window_session_id = window_session_id.clone();
-            move |url| {
-                if let Some(manager) = consent_weak.upgrade() {
-                    if let Some(true) =
-                        manager.handle_auth_consent_navigation(&window_session_id, url)
-                    {
-                        return false;
-                    }
-                }
-                validate_navigation_url(url)
-            }
-        })
+        .on_navigation(validate_navigation_url)
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_document_title_changed(move |_window, title| {
             record_or_buffer(
@@ -250,7 +236,6 @@ impl WindowManager {
         let page_weak = Arc::downgrade(self);
         let page_gate = Arc::clone(&observation_gate);
         let page_window_id = window_session_id.clone();
-        let consent_weak = Arc::downgrade(self);
 
         let window = match WebviewWindowBuilder::new(
             &self.app,
@@ -264,20 +249,7 @@ impl WindowManager {
         .focused(false)
         .visible(false)
         .initialization_script(CONSOLE_INIT_SCRIPT)
-        .on_navigation({
-            let consent_weak = consent_weak.clone();
-            let window_session_id = window_session_id.clone();
-            move |url| {
-                if let Some(manager) = consent_weak.upgrade() {
-                    if let Some(true) =
-                        manager.handle_auth_consent_navigation(&window_session_id, url)
-                    {
-                        return false;
-                    }
-                }
-                validate_web_video_navigation(url, &expected_view)
-            }
-        })
+        .on_navigation(move |url| validate_web_video_navigation(url, &expected_view))
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_document_title_changed(move |_window, title| {
             record_or_buffer(
@@ -397,16 +369,8 @@ impl WindowManager {
         .visible(false)
         .on_navigation({
             let app = self.app.clone();
-            let consent_weak = Arc::downgrade(self);
             let window_session_id = window_session_id.clone();
             move |url| {
-                if let Some(manager) = consent_weak.upgrade() {
-                    if let Some(true) =
-                        manager.handle_auth_consent_navigation(&window_session_id, url)
-                    {
-                        return false;
-                    }
-                }
                 if url.scheme() == "portus-window-action" && url.host_str() == Some("fullscreen") {
                     if let Some(window) = app.get_webview_window(&window_session_id) {
                         match window.is_fullscreen() {

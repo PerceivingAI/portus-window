@@ -17,5 +17,4 @@ pub(crate) use broker::BrokeredCookie;
 pub use broker::{AuthBrokerError, AuthenticatedSessionBroker, BrokerSessionMetadata};
 pub use webkit::{AppliedSessionMetadata, AuthWebKitError, AuthenticatedSessionWebKit};
 
-pub(crate) use consent::consent_navigation_decision;
 pub use consent::{AuthConsentController, AuthConsentError, AuthConsentView};

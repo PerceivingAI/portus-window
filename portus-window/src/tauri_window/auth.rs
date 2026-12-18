@@ -75,11 +75,9 @@ impl WindowManager {
         let title_weak = Arc::downgrade(self);
         let title_gate = Arc::clone(&observation_gate);
         let title_window_id = window_session_id.to_string();
-        let consent_weak = Arc::downgrade(self);
         let page_weak = Arc::downgrade(self);
         let page_gate = Arc::clone(&observation_gate);
         let page_window_id = window_session_id.to_string();
-        let consent_window_session_id = window_session_id.to_string();
 
         let replacement = WebviewWindowBuilder::new(
             &self.app,
@@ -94,18 +92,7 @@ impl WindowManager {
         .focused(false)
         .visible(false)
         .initialization_script(CONSOLE_INIT_SCRIPT)
-        .on_navigation({
-            let consent_weak = consent_weak.clone();
-            let window_session_id = consent_window_session_id.clone();
-            move |url| {
-                if let Some(manager) = consent_weak.upgrade() {
-                    if let Some(true) = manager.handle_auth_consent_navigation(&window_session_id, url) {
-                        return false;
-                    }
-                }
-                validate_navigation_url(url)
-            }
-        })
+        .on_navigation(validate_navigation_url)
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_document_title_changed(move |_window, title| {
             record_or_buffer(
@@ -266,11 +253,9 @@ impl WindowManager {
         let title_weak = Arc::downgrade(self);
         let title_gate = Arc::clone(&observation_gate);
         let title_window_id = window_session_id.to_string();
-        let consent_weak = Arc::downgrade(self);
         let page_weak = Arc::downgrade(self);
         let page_gate = Arc::clone(&observation_gate);
         let page_window_id = window_session_id.to_string();
-        let consent_window_session_id = window_session_id.to_string();
         let replacement = WebviewWindowBuilder::new(
             &self.app,
             window_session_id.to_string(),
@@ -284,18 +269,7 @@ impl WindowManager {
         .focused(false)
         .visible(false)
         .initialization_script(CONSOLE_INIT_SCRIPT)
-        .on_navigation({
-            let consent_weak = consent_weak.clone();
-            let window_session_id = consent_window_session_id.clone();
-            move |url| {
-                if let Some(manager) = consent_weak.upgrade() {
-                    if let Some(true) = manager.handle_auth_consent_navigation(&window_session_id, url) {
-                        return false;
-                    }
-                }
-                validate_web_video_navigation(url, &expected_view)
-            }
-        })
+        .on_navigation(move |url| validate_web_video_navigation(url, &expected_view))
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_document_title_changed(move |_window, title| {
             record_or_buffer(

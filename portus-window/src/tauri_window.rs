@@ -91,7 +91,6 @@ pub struct WindowManager {
     authenticated_profile_windows: Mutex<BTreeMap<String, ()>>,
     auth_before_close: RwLock<Option<Arc<AuthBeforeCloseHook>>>,
     auth_after_destroy: RwLock<Option<Arc<AuthAfterDestroyHook>>>,
-    auth_consent: RwLock<Option<Weak<crate::auth_session::AuthConsentController>>>,
 }
 
 impl WindowManager {
@@ -117,7 +116,6 @@ impl WindowManager {
             authenticated_profile_windows: Mutex::new(BTreeMap::new()),
             auth_before_close: RwLock::new(None),
             auth_after_destroy: RwLock::new(None),
-            auth_consent: RwLock::new(None),
         }
     }
 
@@ -205,23 +203,6 @@ impl WindowManager {
                 _ => {}
             }
         });
-    }
-
-    pub fn install_auth_consent_controller(
-        &self,
-        controller: Weak<crate::auth_session::AuthConsentController>,
-    ) {
-        *self.auth_consent.write() = Some(controller);
-    }
-
-    pub(crate) fn handle_auth_consent_navigation(
-        &self,
-        window_session_id: &str,
-        url: &url::Url,
-    ) -> Option<bool> {
-        let (token, approve) = crate::auth_session::consent_navigation_decision(url)?;
-        let controller = self.auth_consent.read().as_ref()?.upgrade()?;
-        Some(controller.decide_for_window(&token, window_session_id, approve))
     }
 
     pub fn install_auth_lifecycle_hooks(

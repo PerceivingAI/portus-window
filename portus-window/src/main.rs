@@ -70,7 +70,6 @@ fn main() {
                 app.handle().clone(),
                 Arc::clone(&auth_authority),
             ));
-            windows.install_auth_consent_controller(Arc::downgrade(&auth_consent));
 
             let before_close_webkit = Arc::clone(&auth_webkit);
             windows.install_auth_lifecycle_hooks(
