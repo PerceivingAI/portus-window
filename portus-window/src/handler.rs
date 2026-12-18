@@ -317,10 +317,6 @@ impl CommandHandler for DaemonHandler {
                 }
             }
             Request::AuthSession { action, .. } => handle_auth_session(self, action),
-            Request::WebVideo { .. } => Response::error(
-                ErrorCode::Internal,
-                "web video handling is managed by authority",
-            ),
         }
     }
 }

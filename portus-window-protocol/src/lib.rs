@@ -107,39 +107,6 @@ pub enum MediaAction {
     SetVolume { level: f64 },
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum WebVideoAction {
-    State,
-    Play,
-    Pause,
-    Seek { seconds: f64 },
-    Mute,
-    Unmute,
-    SetVolume { level: f64 },
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct WebVideoResult {
-    pub window_session_id: String,
-    pub state: WebVideoState,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct WebVideoState {
-    pub playing: bool,
-    pub paused: bool,
-    pub ended: bool,
-    pub muted: bool,
-    pub volume: Option<f64>,
-    pub duration_seconds: Option<f64>,
-    pub current_time_seconds: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WindowStateAction {
@@ -637,11 +604,6 @@ pub enum Request {
         #[serde(default)]
         all: bool,
     },
-    WebVideo {
-        version: u16,
-        target: String,
-        action: WebVideoAction,
-    },
     AuthSession {
         version: u16,
         action: AuthSessionAction,
@@ -728,7 +690,6 @@ impl Request {
             | Self::Screenshot { version, .. }
             | Self::Record { version, .. }
             | Self::Media { version, .. }
-            | Self::WebVideo { version, .. }
             | Self::AuthSession { version, .. }
             | Self::Interact { version, .. }
             | Self::Tag { version, .. }
