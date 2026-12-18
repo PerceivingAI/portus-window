@@ -58,7 +58,7 @@ pub enum Commands {
     )]
     Open {
         #[arg(
-            help = "HTTP/HTTPS URL or local media path (PNG, JPG, MP4, WebM, WAV, FLAC, etc.; file:// URLs are rejected)"
+            help = "HTTP/HTTPS URL or local media/document path (PNG, JPG, SVG, MP4, WebM, WAV, FLAC, Markdown, HTML, PDF; file:// URLs are rejected)"
         )]
         source: String,
         #[arg(long, help = "Optional custom context tag or description")]

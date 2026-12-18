@@ -18,7 +18,7 @@ Transport is newline-terminated JSON frames over a local Unix domain socket (Lin
 
 ## What agents can do
 
-- **Present content**: open HTTP/HTTPS pages or local images/audio/video, with size, position, workspace, and window state (`--wait-loaded`, `--wait-closed`). Auto-starts the host daemon on demand.
+- **Present content**: open HTTP/HTTPS pages or local images/SVGs/audio/video/Markdown/HTML/PDF documents, with size, position, workspace, and window state (`--wait-loaded`, `--wait-closed`). Auto-starts the host daemon on demand.
 - **Observe**: read live title, URL, load state, bounded visible page text (`read-text`), and bounded console errors. Capture PNG screenshots or video recordings.
 - **Interact & prompt**: navigate/reload web windows, run typed DOM actions (wait, click, fill, press keys, assert), or show trusted `notify` / `confirm` dialogs to the user. No arbitrary JavaScript.
 - **Control media**: play, pause, seek, and set volume on local audio/video windows.

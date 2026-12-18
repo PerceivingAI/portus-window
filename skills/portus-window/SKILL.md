@@ -317,6 +317,6 @@ portus-window-cli config --set retention_days=<1..3650|null>
 ## 5. Security & Isolation Boundaries
 
 - **Web Security**: Top-level remote content is strictly `http://` or `https://`. Generic `file://` URLs and unsupported schemes (`ftp://`) are denied.
-- **Local Media Admission**: Local files are passed as explicit filesystem paths. Media is validated as passive content (PNG, JPEG, GIF, WebP, MP4, WebM, WAV, FLAC), served over isolated per-window tokens (`portus-media://` on Windows, loopback `127.0.0.1` HTTP on Linux), and revoked on window cleanup.
+- **Local Media & Document Admission**: Local files are passed as explicit filesystem paths. Media and documents are validated as passive/sandboxed content (PNG, JPEG, GIF, WebP, SVG, MP4, WebM, WAV, FLAC, Markdown, static HTML with `script-src 'none'`, and PDF), served over isolated per-window tokens (`portus-media://` on Windows, loopback `127.0.0.1` HTTP on Linux), and revoked on window cleanup.
 - **Profile Isolation**: `--profile <NAME>` creates an isolated browser storage tier under `%LOCALAPPDATA%\portus-window\profiles\<NAME>\` (Windows) or `~/.local/share/portus-window/profiles/<NAME>/` (Linux).
 - **Zero Secret Leakage**: Raw browser cookies, auth tokens, and session headers are never printed in CLI outputs, stored in SQLite, or logged.

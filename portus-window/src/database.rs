@@ -710,6 +710,7 @@ fn content_kind_str(kind: ContentKind) -> &'static str {
         ContentKind::Image => "image",
         ContentKind::Video => "video",
         ContentKind::Audio => "audio",
+        ContentKind::Document => "document",
     }
 }
 
@@ -719,6 +720,7 @@ fn parse_content_kind(value: &str) -> Result<ContentKind, PersistenceError> {
         "image" => Ok(ContentKind::Image),
         "video" => Ok(ContentKind::Video),
         "audio" => Ok(ContentKind::Audio),
+        "document" => Ok(ContentKind::Document),
         _ => Err(PersistenceError::Storage(format!(
             "stored content_kind '{value}' is invalid"
         ))),

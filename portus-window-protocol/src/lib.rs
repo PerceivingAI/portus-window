@@ -53,6 +53,7 @@ pub enum ContentKind {
     Image,
     Video,
     Audio,
+    Document,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -51,8 +51,9 @@ portus-window-cli [OPTIONS] <COMMAND> [COMMAND_OPTIONS]
 # A web page (HTTP/HTTPS only)
 portus-window-cli open "https://example.com" --wait-loaded
 
-# Local media (PNG, JPEG, GIF, WebP, MP4, WebM, WAV, FLAC)
+# Local media or sandboxed documents (PNG, JPEG, GIF, WebP, SVG, MP4, WebM, WAV, FLAC, Markdown, HTML, PDF)
 portus-window-cli open /home/user/demo.mp4
+portus-window-cli open /home/user/report.md --width 960 --height 900
 
 # With initial geometry, state, and placement
 portus-window-cli open "https://example.com" \

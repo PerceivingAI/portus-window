@@ -16,8 +16,9 @@ use thiserror::Error;
 use uuid::Uuid;
 pub const MEDIA_SCHEME: &str = "portus-media";
 pub const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
+pub const MAX_DOCUMENT_BYTES: u64 = 16 * 1024 * 1024;
 pub const MAX_MEDIA_RESPONSE_BYTES: u64 = 8 * 1024 * 1024;
-const CLASSIFICATION_HEADER_BYTES: usize = 64;
+const CLASSIFICATION_HEADER_BYTES: usize = 512;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AdmittedMediaInfo {
@@ -150,14 +151,23 @@ impl MediaAuthority {
         })?;
         let classified = classify_media(&canonical, &header[..read]).ok_or_else(|| {
             MediaAdmissionError::Validation(
-                "local file is not an allowlisted passive image/audio/video format or its signature does not match its extension"
+                "local file is not an allowlisted passive image/audio/video/document format or its signature does not match its extension"
                     .to_string(),
             )
         })?;
-        if classified.content_kind == ContentKind::Image && metadata.len() > MAX_IMAGE_BYTES {
-            return Err(MediaAdmissionError::Validation(format!(
-                "local image exceeds the {MAX_IMAGE_BYTES}-byte presentation limit"
-            )));
+        let max_bytes = match (classified.content_kind, classified.mime) {
+            (ContentKind::Image, "image/svg+xml") => Some(MAX_DOCUMENT_BYTES),
+            (ContentKind::Image, _) => Some(MAX_IMAGE_BYTES),
+            (ContentKind::Document, "application/pdf") => Some(MAX_IMAGE_BYTES),
+            (ContentKind::Document, _) => Some(MAX_DOCUMENT_BYTES),
+            _ => None,
+        };
+        if let Some(limit) = max_bytes {
+            if metadata.len() > limit {
+                return Err(MediaAdmissionError::Validation(format!(
+                    "local file exceeds the {limit}-byte presentation limit"
+                )));
+            }
         }
 
         let requested_source = supplied.to_string_lossy().into_owned();
@@ -529,6 +539,15 @@ fn classify_media(path: &Path, header: &[u8]) -> Option<ClassifiedMedia> {
     let mp3 = header.starts_with(b"ID3")
         || (header.len() >= 2 && header[0] == 0xff && (header[1] & 0xe0) == 0xe0);
     let flac = header.starts_with(b"fLaC");
+    let pdf = header.starts_with(b"%PDF-");
+    let utf8_text = std::str::from_utf8(header)
+        .ok()
+        .map(|text| text.trim_start_matches('\u{feff}').trim_start());
+    let svg = utf8_text.is_some_and(|text| {
+        let lower = text.to_ascii_lowercase();
+        lower.starts_with("<svg") || (lower.starts_with("<?xml") && lower.contains("<svg"))
+    });
+    let is_utf8 = std::str::from_utf8(header).is_ok();
 
     match extension.as_str() {
         "png" if png => Some(ClassifiedMedia {
@@ -546,6 +565,22 @@ fn classify_media(path: &Path, header: &[u8]) -> Option<ClassifiedMedia> {
         "webp" if webp => Some(ClassifiedMedia {
             content_kind: ContentKind::Image,
             mime: "image/webp",
+        }),
+        "svg" if svg => Some(ClassifiedMedia {
+            content_kind: ContentKind::Image,
+            mime: "image/svg+xml",
+        }),
+        "md" | "markdown" if is_utf8 => Some(ClassifiedMedia {
+            content_kind: ContentKind::Document,
+            mime: "text/markdown; charset=utf-8",
+        }),
+        "html" | "htm" if is_utf8 => Some(ClassifiedMedia {
+            content_kind: ContentKind::Document,
+            mime: "text/html; charset=utf-8",
+        }),
+        "pdf" if pdf => Some(ClassifiedMedia {
+            content_kind: ContentKind::Document,
+            mime: "application/pdf",
         }),
         "mp4" | "m4v" | "mov" if mp4_family => Some(ClassifiedMedia {
             content_kind: ContentKind::Video,
@@ -624,22 +659,64 @@ fn serve_view(admitted: &AdmittedMedia, method: &Method) -> Response<Vec<u8>> {
             b"method not allowed".to_vec(),
         );
     }
-    let html = presentation_html(admitted.info.content_kind);
+
+    let (html_bytes, csp): (Vec<u8>, &'static str) = match (
+        admitted.info.content_kind,
+        admitted.info.mime.as_str(),
+    ) {
+        (ContentKind::Document, "text/markdown; charset=utf-8") => {
+            let raw = match read_range(admitted, 0, admitted.info.bytes) {
+                Ok(bytes) => bytes,
+                Err(message) => {
+                    return plain_response(StatusCode::INTERNAL_SERVER_ERROR, message.into_bytes())
+                }
+            };
+            let text = String::from_utf8_lossy(&raw);
+            let rendered = crate::markdown::render_markdown_document(&admitted.info.title, &text);
+            (
+                rendered.into_bytes(),
+                "default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            )
+        }
+        (ContentKind::Document, "text/html; charset=utf-8") => {
+            let raw = match read_range(admitted, 0, admitted.info.bytes) {
+                Ok(bytes) => bytes,
+                Err(message) => {
+                    return plain_response(StatusCode::INTERNAL_SERVER_ERROR, message.into_bytes())
+                }
+            };
+            (
+                raw,
+                "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; script-src 'none'; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            )
+        }
+        (ContentKind::Document, "application/pdf") => (
+            presentation_html(ContentKind::Document).as_bytes().to_vec(),
+            "default-src 'none'; object-src 'self' portus-media: http://127.0.0.1:*; frame-src 'self' portus-media: http://127.0.0.1:*; style-src 'unsafe-inline'; script-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+        ),
+        (ContentKind::Image, _) => (
+            presentation_html(ContentKind::Image).as_bytes().to_vec(),
+            "default-src 'none'; img-src 'self' portus-media: http://127.0.0.1:* data:; style-src 'unsafe-inline'; script-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+        ),
+        (kind, _) => (
+            presentation_html(kind).as_bytes().to_vec(),
+            "default-src 'none'; img-src 'self' portus-media: http://127.0.0.1:* data:; media-src 'self' portus-media: http://127.0.0.1:* blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+        ),
+    };
+
+    let content_len = html_bytes.len();
     let body = if method == Method::HEAD {
         Vec::new()
     } else {
-        html.as_bytes().to_vec()
+        html_bytes
     };
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
         .header(header::CACHE_CONTROL, "no-store")
         .header("x-content-type-options", "nosniff")
-        .header(
-            "content-security-policy",
-            "default-src 'none'; img-src 'self' portus-media: http://127.0.0.1:* data:; media-src 'self' portus-media: http://127.0.0.1:* blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
-        )
-        .header(header::CONTENT_LENGTH, html.len().to_string())
+        .header("content-security-policy", csp)
+        .header(header::CONTENT_LENGTH, content_len.to_string())
         .body(body)
         .expect("static media view response must be valid")
 }
@@ -647,6 +724,7 @@ fn serve_view(admitted: &AdmittedMedia, method: &Method) -> Response<Vec<u8>> {
 fn presentation_html(kind: ContentKind) -> &'static str {
     match kind {
         ContentKind::Image => "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Portus Window</title><style>html,body{margin:0;width:100%;height:100%;background:#111;overflow:hidden}body{display:flex;align-items:center;justify-content:center}img{max-width:100%;max-height:100%;object-fit:contain}</style></head><body><img src=\"content\" alt=\"Local image\"></body></html>",
+        ContentKind::Document => "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Portus Window</title><style>html,body{margin:0;width:100%;height:100%;background:#111;overflow:hidden}embed{width:100%;height:100%;border:0;display:block}</style></head><body><embed src=\"content\" type=\"application/pdf\"></body></html>",
         ContentKind::Video => r#"<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Portus Window</title><style>
 html,body{margin:0;width:100%;height:100%;background:#000;overflow:hidden}body{display:flex;align-items:center;justify-content:center}.video-wrap{position:relative;width:100%;height:100%}video{width:100%;height:100%;object-fit:contain}.video-play{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:64px;height:64px;padding:0;border:0;border-radius:50%;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.65);color:#fff;cursor:pointer;z-index:2}.video-play:hover{background:rgba(0,0,0,.8)}.video-play svg{width:30px;height:30px;display:block;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.video-controls{position:absolute;left:12px;right:12px;bottom:12px;display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;background:rgba(0,0,0,.72);color:#fff;z-index:3;transition:opacity .15s ease}.video-wrap.controls-hidden .video-controls{opacity:0;pointer-events:none}.video-wrap.controls-hidden .video-play{opacity:0;pointer-events:none}.video-transport,.video-volume,.video-fullscreen{width:36px;height:36px;flex:0 0 36px;padding:0;border:0;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;background:transparent;color:#fff;cursor:pointer}.video-transport:hover,.video-volume:hover,.video-fullscreen:hover{background:rgba(255,255,255,.14)}.video-transport svg,.video-volume svg,.video-fullscreen svg{width:20px;height:20px;display:block;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.video-timeline{flex:1;min-width:80px;height:5px;appearance:none;-webkit-appearance:none;background:transparent;cursor:pointer}.video-timeline::-webkit-slider-runnable-track{height:5px;background:linear-gradient(to right,#fff var(--progress,0%),#444 var(--progress,0%))}.video-timeline::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:12px;height:12px;margin-top:-3.5px;border:0;border-radius:50%;background:#fff;cursor:pointer}.video-time{min-width:92px;text-align:center;font:13px/1 sans-serif;color:#ddd;white-space:nowrap}.video-volume-range{width:90px;height:5px;accent-color:#fff;cursor:pointer}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}</style></head><body><div class="video-wrap"><video id="portus-media-player" src="content" preload="metadata"></video><button id="portus-video-play-center" class="video-play" type="button" aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"></path></svg></button><div class="video-controls"><button id="portus-video-toggle" class="video-transport" type="button" aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="portus-video-toggle-icon" d="M8 5v14l11-7z"></path></svg></button><label class="sr-only" for="portus-video-timeline">Seek</label><input id="portus-video-timeline" class="video-timeline" type="range" min="0" max="0" step="0.1" value="0" aria-valuetext="0:00 of 0:00"><span id="portus-video-time" class="video-time" aria-live="off">0:00 / 0:00</span><button id="portus-video-volume" class="video-volume" type="button" aria-label="Mute"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="portus-video-volume-icon" d="M11 5 6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7M18 5.5a9 9 0 0 1 0 13"></path></svg></button><label class="sr-only" for="portus-video-volume-range">Volume</label><input id="portus-video-volume-range" class="video-volume-range" type="range" min="0" max="1" step="0.01" value="1" aria-label="Volume"><button id="portus-video-fullscreen" class="video-fullscreen" type="button" aria-label="Fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"></path></svg></button></div></div><script>
 var wrap=document.querySelector('.video-wrap');var media=document.getElementById('portus-media-player');var center=document.getElementById('portus-video-play-center');var toggle=document.getElementById('portus-video-toggle');var toggleIcon=document.getElementById('portus-video-toggle-icon');var timeline=document.getElementById('portus-video-timeline');var time=document.getElementById('portus-video-time');var volumeButton=document.getElementById('portus-video-volume');var volumeIcon=document.getElementById('portus-video-volume-icon');var volumeRange=document.getElementById('portus-video-volume-range');var fullscreen=document.getElementById('portus-video-fullscreen');var hideTimer=null;function showControls(){wrap.classList.remove('controls-hidden');if(hideTimer)clearTimeout(hideTimer);hideTimer=null;if(!media.paused&&!media.ended){hideTimer=setTimeout(function(){wrap.classList.add('controls-hidden');},2000);}}function scheduleHide(){showControls();}function formatTime(value){if(!isFinite(value)||value<0)return '0:00';var seconds=Math.floor(value);var hours=Math.floor(seconds/3600);seconds%=3600;var minutes=Math.floor(seconds/60);seconds%=60;return (hours?hours+':':'')+('0'+minutes).slice(-2)+':'+('0'+seconds).slice(-2);}function sync(){var duration=isFinite(media.duration)&&media.duration>=0?media.duration:0;var position=isFinite(media.currentTime)&&media.currentTime>=0?media.currentTime:0;timeline.max=String(duration);timeline.value=String(duration?Math.min(position,duration):0);timeline.style.setProperty('--progress',(duration?Math.min(position,duration)/duration*100:0)+'%');timeline.setAttribute('aria-valuetext',formatTime(position)+' of '+formatTime(duration));time.textContent=formatTime(position)+' / '+formatTime(duration);var paused=media.paused||media.ended;toggleIcon.setAttribute('d',paused?'M8 5v14l11-7z':'M7 5v14M17 5v14');toggle.setAttribute('aria-label',paused?'Play':'Pause');center.style.display=paused?'flex':'none';toggleIcon.setAttribute('fill','none');var muted=media.muted||media.volume===0;volumeButton.setAttribute('aria-label',muted?'Unmute':'Mute');volumeIcon.setAttribute('d',muted?'M11 5 6 9H3v6h3l5 4zM17 9l4 6M21 9l-4 6':'M11 5 6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7M18 5.5a9 9 0 0 1 0 13');volumeRange.value=String(media.muted?0:media.volume);}function togglePlayback(){if(media.paused||media.ended){media.play();}else{media.pause();}showControls();}wrap.addEventListener('pointermove',scheduleHide);wrap.addEventListener('pointerdown',showControls);media.addEventListener('click',function(event){if(event.target===media){togglePlayback();}});center.addEventListener('click',togglePlayback);toggle.addEventListener('click',togglePlayback);timeline.addEventListener('input',function(){var duration=isFinite(media.duration)?media.duration:0;var value=Number(timeline.value);if(duration>0&&isFinite(value))media.currentTime=Math.min(Math.max(value,0),duration);sync();showControls();});volumeButton.addEventListener('click',function(){media.muted=!media.muted;sync();showControls();});volumeRange.addEventListener('input',function(){var value=Math.min(1,Math.max(0,Number(volumeRange.value)));media.volume=value;media.muted=value===0;sync();showControls();});fullscreen.addEventListener('click',function(){showControls();window.location.href='portus-window-action://fullscreen';});media.addEventListener('volumechange',sync);['loadedmetadata','durationchange','timeupdate','play','pause','ended'].forEach(function(event){media.addEventListener(event,sync);});sync();</script></body></html>"#,
@@ -677,15 +755,19 @@ fn serve_content(admitted: &AdmittedMedia, request: &Request<Vec<u8>>) -> Respon
         .get(header::RANGE)
         .and_then(|value| value.to_str().ok());
 
+    let is_full_document_or_image = matches!(
+        admitted.info.content_kind,
+        ContentKind::Image | ContentKind::Document
+    );
     let selection = match explicit_range {
         Some(value) => match parse_range(value, total) {
             Ok(range) => range,
             Err(()) => return range_not_satisfiable(total),
         },
-        None if admitted.info.content_kind == ContentKind::Image => (0, total - 1),
+        None if is_full_document_or_image => (0, total - 1),
         None => (0, total.saturating_sub(1).min(MAX_MEDIA_RESPONSE_BYTES - 1)),
     };
-    let capped = if explicit_range.is_none() && admitted.info.content_kind == ContentKind::Image {
+    let capped = if explicit_range.is_none() && is_full_document_or_image {
         selection
     } else {
         cap_range(selection.0, selection.1)
@@ -825,10 +907,48 @@ mod tests {
             .is_err());
 
         let (_directory, svg) = make_file("svg", b"<svg xmlns='http://www.w3.org/2000/svg'></svg>");
-        assert!(authority
+        let admitted_svg = authority
             .admit(
                 "wsess_00000000000000000000000000000003",
-                svg.to_str().unwrap()
+                svg.to_str().unwrap(),
+            )
+            .unwrap();
+        assert_eq!(admitted_svg.content_kind, ContentKind::Image);
+        assert_eq!(admitted_svg.mime, "image/svg+xml");
+
+        let (_directory, bad_svg) = make_file("svg", b"not an svg document");
+        assert!(authority
+            .admit(
+                "wsess_00000000000000000000000000000004",
+                bad_svg.to_str().unwrap()
+            )
+            .is_err());
+
+        let (_directory, md) = make_file("md", b"# Hello\n\nBody text");
+        let admitted_md = authority
+            .admit(
+                "wsess_00000000000000000000000000000005",
+                md.to_str().unwrap(),
+            )
+            .unwrap();
+        assert_eq!(admitted_md.content_kind, ContentKind::Document);
+        assert_eq!(admitted_md.mime, "text/markdown; charset=utf-8");
+
+        let (_directory, pdf) = make_file("pdf", b"%PDF-1.7\n%binary");
+        let admitted_pdf = authority
+            .admit(
+                "wsess_00000000000000000000000000000006",
+                pdf.to_str().unwrap(),
+            )
+            .unwrap();
+        assert_eq!(admitted_pdf.content_kind, ContentKind::Document);
+        assert_eq!(admitted_pdf.mime, "application/pdf");
+
+        let (_directory, fake_pdf) = make_file("pdf", b"<html>not a pdf</html>");
+        assert!(authority
+            .admit(
+                "wsess_00000000000000000000000000000007",
+                fake_pdf.to_str().unwrap()
             )
             .is_err());
     }
@@ -837,9 +957,9 @@ mod tests {
     fn active_local_content_and_media_navigation_are_fail_closed() {
         let authority = MediaAuthority::new();
         for (extension, bytes) in [
-            ("html", b"<html></html>".as_slice()),
             ("js", b"alert(1)".as_slice()),
-            ("svg", b"<svg></svg>".as_slice()),
+            ("sh", b"#!/bin/sh\necho hi".as_slice()),
+            ("exe", b"MZ\x90\x00".as_slice()),
         ] {
             let (_directory, path) = make_file(extension, bytes);
             assert!(authority
@@ -849,6 +969,35 @@ mod tests {
                 )
                 .is_err());
         }
+
+        // Sandboxed local HTML is admitted as Document and served with strict script-src 'none' CSP
+        let (_directory, html_path) =
+            make_file("html", b"<h1>Preview</h1><script>alert(1)</script>");
+        let admitted_html = authority
+            .admit(
+                "wsess_00000000000000000000000000000009",
+                html_path.to_str().unwrap(),
+            )
+            .unwrap();
+        assert_eq!(admitted_html.content_kind, ContentKind::Document);
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri(format!(
+                "{MEDIA_SCHEME}://localhost/{}/view",
+                admitted_html.token
+            ))
+            .body(Vec::new())
+            .unwrap();
+        let resp = authority.handle_protocol("wsess_00000000000000000000000000000009", &req);
+        assert_eq!(resp.status(), StatusCode::OK);
+        let csp = resp
+            .headers()
+            .get("content-security-policy")
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(csp.contains("script-src 'none'"));
+        assert!(csp.contains("connect-src 'none'"));
 
         let token = "0123456789abcdef";
         assert!(validate_presentation_navigation(

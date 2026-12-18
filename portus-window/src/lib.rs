@@ -4,6 +4,7 @@ pub mod handler;
 pub mod interaction;
 pub mod ipc;
 pub mod linux_webkit;
+mod markdown;
 pub mod media;
 pub mod media_runtime;
 pub mod observability;
