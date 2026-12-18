@@ -11,6 +11,7 @@ portus-window-cli [OPTIONS] <COMMAND> [COMMAND_OPTIONS]
                      Default: $XDG_RUNTIME_DIR/portus-window.socket (or /tmp/portus-window-<uid>/portus-window.socket) on Linux, or \\.\pipe\portus-window-<user-sid> on Windows.
                      Also settable through PORTUS_WINDOW_SOCKET.
 --timeout-ms <MS>    Global IPC timeout in milliseconds (default 5000, minimum 1).
+--no-autostart       Disable automatic background startup of the host daemon.
 ```
 
 ## Commands
@@ -18,8 +19,14 @@ portus-window-cli [OPTIONS] <COMMAND> [COMMAND_OPTIONS]
 | Command | Purpose |
 | --- | --- |
 | `ping` | Check host availability and protocol version. |
-| `open <SOURCE>` | Open a web URL or local media file in a new window. |
+| `start` | Start the host daemon in the background if not already running. |
+| `open <SOURCE>` | Open a web URL or local media file in a new window (`--wait-loaded`, `--wait-closed`). |
 | `open-batch <FILE>` | Open up to 32 windows from a JSON manifest (`-` or omitted reads STDIN). |
+| `navigate <TARGET> <URL>` | Navigate an existing web window to a new HTTP/HTTPS URL (`--wait-loaded`). |
+| `reload <TARGET>` | Reload an existing web window (`--wait-loaded`). |
+| `read-text <TARGET>` | Read bounded visible text from an open web window (`--selector`, `--max-chars`). |
+| `notify --title ... --message ...` | Show a non-blocking trusted notification dialog to the user. |
+| `confirm --title ... --message ...` | Show a trusted confirmation dialog and wait for the user's decision. |
 | `apply [-f FILE] [--prune]` | Reconcile the desktop to a declarative workspace specification. |
 | `export [-o FILE]` | Export the current window layout as a declarative specification. |
 | `list` | List active windows with live titles, URLs, and states. |

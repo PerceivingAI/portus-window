@@ -46,6 +46,8 @@ pub enum WindowManagerError {
     WebVideo(#[from] WebVideoError),
     #[error(transparent)]
     WebProfile(#[from] crate::web_profile::WebProfileError),
+    #[error(transparent)]
+    Prompt(#[from] crate::prompt::PromptError),
     #[error("media control failed: {0}")]
     Media(String),
     #[error("screenshot failed: {0}")]

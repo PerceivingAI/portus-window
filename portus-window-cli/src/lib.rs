@@ -69,6 +69,7 @@ mod tests {
             description: None,
             profile: None,
             wait_loaded: false,
+            wait_closed: false,
             width: Some(1200),
             height: Some(800),
             x: Some(100),
@@ -168,6 +169,7 @@ mod tests {
             description: None,
             profile: None,
             wait_loaded: false,
+            wait_closed: false,
             width: None,
             height: None,
             x: None,
@@ -193,6 +195,7 @@ mod tests {
             description: None,
             profile: None,
             wait_loaded: false,
+            wait_closed: false,
             width: None,
             height: None,
             x: None,
@@ -218,6 +221,7 @@ mod tests {
             description: None,
             profile: None,
             wait_loaded: false,
+            wait_closed: false,
             width: None,
             height: None,
             x: None,
@@ -235,6 +239,7 @@ mod tests {
             description: None,
             profile: None,
             wait_loaded: false,
+            wait_closed: false,
             width: None,
             height: None,
             x: None,
@@ -676,5 +681,136 @@ mod tests {
                 .exit_code,
             6
         );
+    }
+
+    #[test]
+    fn new_navigation_read_text_and_prompt_commands_map_to_protocol_requests() {
+        let nav = Cli::try_parse_from([
+            "portus-window-cli",
+            "navigate",
+            "wsess_0123456789abcdef0123456789abcdef",
+            "https://example.com/next",
+            "--wait-loaded",
+        ])
+        .unwrap();
+        assert_eq!(
+            request_for(&nav.command).unwrap(),
+            Request::Navigate {
+                version: PROTOCOL_VERSION,
+                target: "wsess_0123456789abcdef0123456789abcdef".to_string(),
+                url: "https://example.com/next".to_string(),
+            }
+        );
+
+        let nav_file = Cli::try_parse_from([
+            "portus-window-cli",
+            "navigate",
+            "wsess_0123456789abcdef0123456789abcdef",
+            "file:///etc/passwd",
+        ])
+        .unwrap();
+        assert!(request_for(&nav_file.command).is_err());
+
+        let reload = Cli::try_parse_from([
+            "portus-window-cli",
+            "reload",
+            "wsess_0123456789abcdef0123456789abcdef",
+            "--wait-loaded",
+        ])
+        .unwrap();
+        assert_eq!(
+            request_for(&reload.command).unwrap(),
+            Request::Reload {
+                version: PROTOCOL_VERSION,
+                target: "wsess_0123456789abcdef0123456789abcdef".to_string(),
+            }
+        );
+
+        let read_text = Cli::try_parse_from([
+            "portus-window-cli",
+            "read-text",
+            "wsess_0123456789abcdef0123456789abcdef",
+            "--selector",
+            "main",
+            "--max-chars",
+            "2048",
+        ])
+        .unwrap();
+        assert_eq!(
+            request_for(&read_text.command).unwrap(),
+            Request::ReadText {
+                version: PROTOCOL_VERSION,
+                target: "wsess_0123456789abcdef0123456789abcdef".to_string(),
+                selector: Some("main".to_string()),
+                max_chars: 2048,
+            }
+        );
+
+        let notify = Cli::try_parse_from([
+            "portus-window-cli",
+            "notify",
+            "--title",
+            "Done",
+            "--message",
+            "Build succeeded",
+        ])
+        .unwrap();
+        assert_eq!(
+            request_for(&notify.command).unwrap(),
+            Request::Notify {
+                version: PROTOCOL_VERSION,
+                title: "Done".to_string(),
+                message: "Build succeeded".to_string(),
+                target: None,
+            }
+        );
+
+        let confirm = Cli::try_parse_from([
+            "portus-window-cli",
+            "confirm",
+            "--title",
+            "Deploy?",
+            "--message",
+            "Push to production",
+            "--approve-label",
+            "Deploy",
+            "--deny-label",
+            "Abort",
+            "--confirm-timeout-ms",
+            "15000",
+        ])
+        .unwrap();
+        assert_eq!(
+            request_for(&confirm.command).unwrap(),
+            Request::Confirm {
+                version: PROTOCOL_VERSION,
+                title: "Deploy?".to_string(),
+                message: "Push to production".to_string(),
+                approve_label: Some("Deploy".to_string()),
+                deny_label: Some("Abort".to_string()),
+                target: None,
+                timeout_ms: 15_000,
+            }
+        );
+
+        let start = Cli::try_parse_from(["portus-window-cli", "start"]).unwrap();
+        assert_eq!(request_for(&start.command).unwrap(), Request::ping());
+
+        let open_wait_closed = Cli::try_parse_from([
+            "portus-window-cli",
+            "--no-autostart",
+            "open",
+            "https://example.com",
+            "--wait-closed",
+        ])
+        .unwrap();
+        assert!(open_wait_closed.no_autostart);
+        assert!(matches!(
+            open_wait_closed.command,
+            Commands::Open {
+                wait_closed: true,
+                ..
+            }
+        ));
     }
 }

@@ -9,7 +9,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::timeout;
 
 pub async fn execute(cli: Cli) -> CliOutcome {
-    let duration = Duration::from_millis(cli.timeout_ms);
+    let base_duration = Duration::from_millis(cli.timeout_ms);
     if let Commands::Interact {
         interaction_timeout_ms,
         ..
@@ -25,13 +25,59 @@ pub async fn execute(cli: Cli) -> CliOutcome {
             ));
         }
     }
+
+    let duration = match &cli.command {
+        Commands::Confirm {
+            confirm_timeout_ms, ..
+        } => base_duration.max(Duration::from_millis(
+            confirm_timeout_ms.saturating_add(2_000),
+        )),
+        _ => base_duration,
+    };
+    let effective_timeout_ms = duration.as_millis().min(u64::MAX as u128) as u64;
+
+    let socket = cli
+        .socket
+        .clone()
+        .unwrap_or_else(portus_window_protocol::default_ipc_path);
+    let explicit_socket = cli.socket.as_deref();
+    let deadline = tokio::time::Instant::now() + duration;
+
+    if matches!(cli.command, Commands::Start) {
+        return ensure_daemon_started(&socket, explicit_socket, deadline, effective_timeout_ms)
+            .await;
+    }
+
     let wait_loaded = matches!(
         &cli.command,
         Commands::Open {
             wait_loaded: true,
             ..
+        } | Commands::Navigate {
+            wait_loaded: true,
+            ..
+        } | Commands::Reload {
+            wait_loaded: true,
+            ..
         }
     );
+    let wait_closed = matches!(
+        &cli.command,
+        Commands::Open {
+            wait_closed: true,
+            ..
+        }
+    );
+    let should_autostart = !cli.no_autostart
+        && matches!(
+            &cli.command,
+            Commands::Open { .. }
+                | Commands::OpenBatch { .. }
+                | Commands::Apply { .. }
+                | Commands::Notify { .. }
+                | Commands::Confirm { .. }
+        );
+
     let request = match request_for(&cli.command) {
         Ok(request) => request,
         Err(message) => {
@@ -42,30 +88,230 @@ pub async fn execute(cli: Cli) -> CliOutcome {
         }
     };
 
-    let socket = cli
-        .socket
-        .unwrap_or_else(portus_window_protocol::default_ipc_path);
-    let deadline = tokio::time::Instant::now() + duration;
+    let mut outcome = send_request(&socket, request.clone(), duration, effective_timeout_ms).await;
+    if should_autostart && is_daemon_unavailable(&outcome) {
+        let start_outcome =
+            ensure_daemon_started(&socket, explicit_socket, deadline, effective_timeout_ms).await;
+        if start_outcome.exit_code != 0 {
+            return start_outcome;
+        }
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return CliOutcome::from_response(Response::error(
+                ErrorCode::Timeout,
+                format!("command timed out after {effective_timeout_ms} ms while starting daemon"),
+            ));
+        }
+        outcome = send_request(&socket, request, remaining, effective_timeout_ms).await;
+    }
 
-    let outcome = send_request(&socket, request, duration, cli.timeout_ms).await;
-    if !wait_loaded || outcome.exit_code != 0 {
+    if (!wait_loaded && !wait_closed) || outcome.exit_code != 0 {
         return outcome;
     }
 
     let window_session_id = match &outcome.response {
-        Response::Ok { data, .. } => match serde_json::from_value::<OpenResult>(data.clone()) {
-            Ok(open_result) => open_result.window_session_id,
-            Err(error) => {
+        Response::Ok { data, .. } => {
+            if let Ok(open_result) = serde_json::from_value::<OpenResult>(data.clone()) {
+                open_result.window_session_id
+            } else if let Ok(window) = serde_json::from_value::<ActiveWindow>(data.clone()) {
+                window.window_session_id
+            } else {
                 return CliOutcome::from_response(Response::error(
                     ErrorCode::InvalidResponse,
-                    format!("daemon returned invalid open result data: {error}"),
+                    "daemon returned unexpected response payload for wait flag".to_string(),
                 ));
             }
-        },
+        }
         Response::Error { .. } => return outcome,
     };
 
-    wait_until_loaded(&socket, &window_session_id, deadline, cli.timeout_ms).await
+    if wait_loaded {
+        outcome =
+            wait_until_loaded(&socket, &window_session_id, deadline, effective_timeout_ms).await;
+        if !wait_closed || outcome.exit_code != 0 {
+            return outcome;
+        }
+    }
+
+    if wait_closed {
+        return wait_until_closed(&socket, &window_session_id, deadline, effective_timeout_ms)
+            .await;
+    }
+
+    outcome
+}
+
+fn is_daemon_unavailable(outcome: &CliOutcome) -> bool {
+    matches!(
+        &outcome.response,
+        Response::Error { error, .. } if error.code == ErrorCode::DaemonUnavailable
+    )
+}
+
+async fn ensure_daemon_started(
+    socket: &Path,
+    explicit_socket: Option<&Path>,
+    deadline: tokio::time::Instant,
+    timeout_ms: u64,
+) -> CliOutcome {
+    let initial_remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+    if initial_remaining.is_zero() {
+        return CliOutcome::from_response(Response::error(
+            ErrorCode::Timeout,
+            format!("timed out after {timeout_ms} ms"),
+        ));
+    }
+    let ping = send_request(
+        socket,
+        Request::ping(),
+        initial_remaining.min(Duration::from_millis(500)),
+        timeout_ms,
+    )
+    .await;
+    if ping.exit_code == 0 {
+        return ping;
+    }
+
+    if let Err(message) = spawn_daemon_detached(explicit_socket) {
+        return CliOutcome::from_response(Response::error(ErrorCode::DaemonUnavailable, message));
+    }
+
+    const POLL_INTERVAL: Duration = Duration::from_millis(50);
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return CliOutcome::from_response(Response::error(
+                ErrorCode::Timeout,
+                format!("portus-window daemon did not become ready within {timeout_ms} ms"),
+            ));
+        }
+        let attempt = send_request(
+            socket,
+            Request::ping(),
+            remaining.min(Duration::from_millis(500)),
+            timeout_ms,
+        )
+        .await;
+        if attempt.exit_code == 0 {
+            return attempt;
+        }
+        let remaining_after = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining_after.is_zero() {
+            return CliOutcome::from_response(Response::error(
+                ErrorCode::Timeout,
+                format!("portus-window daemon did not become ready within {timeout_ms} ms"),
+            ));
+        }
+        tokio::time::sleep(POLL_INTERVAL.min(remaining_after)).await;
+    }
+}
+
+fn resolve_daemon_binary() -> std::path::PathBuf {
+    let binary_name = if cfg!(windows) {
+        "portus-window.exe"
+    } else {
+        "portus-window"
+    };
+    if let Ok(current_exe) = std::env::current_exe() {
+        if let Some(dir) = current_exe.parent() {
+            let sibling = dir.join(binary_name);
+            if sibling.is_file() {
+                return sibling;
+            }
+        }
+    }
+    std::path::PathBuf::from(binary_name)
+}
+
+fn spawn_daemon_detached(explicit_socket: Option<&Path>) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+
+    let binary = resolve_daemon_binary();
+    let mut command = Command::new(&binary);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(socket) = explicit_socket {
+        command.env("PORTUS_WINDOW_SOCKET", socket);
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW);
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        unsafe {
+            command.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
+        }
+    }
+
+    command.spawn().map_err(|error| {
+        format!(
+            "could not auto-start host daemon '{}': {error}",
+            binary.display()
+        )
+    })?;
+    Ok(())
+}
+
+async fn wait_until_closed(
+    socket: &Path,
+    window_session_id: &str,
+    deadline: tokio::time::Instant,
+    timeout_ms: u64,
+) -> CliOutcome {
+    const POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+    loop {
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            return CliOutcome::from_response(Response::error(
+                ErrorCode::Timeout,
+                format!("window '{window_session_id}' was not closed within {timeout_ms} ms"),
+            ));
+        }
+        let remaining = deadline.saturating_duration_since(now);
+        let status_request = Request::Status {
+            version: PROTOCOL_VERSION,
+            target: window_session_id.to_string(),
+        };
+        let status_outcome = send_request(socket, status_request, remaining, timeout_ms).await;
+        match &status_outcome.response {
+            Response::Error { error, .. } if error.code == ErrorCode::TargetNotFound => {
+                return CliOutcome::from_response(Response::ok(serde_json::json!({
+                    "window_session_id": window_session_id,
+                    "closed": true,
+                })));
+            }
+            Response::Error { error, .. } if error.code == ErrorCode::Timeout => {
+                return CliOutcome::from_response(Response::error(
+                    ErrorCode::Timeout,
+                    format!("window '{window_session_id}' was not closed within {timeout_ms} ms"),
+                ));
+            }
+            Response::Error { .. } => return status_outcome,
+            Response::Ok { .. } => {}
+        }
+
+        let remaining_after = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining_after.is_zero() {
+            return CliOutcome::from_response(Response::error(
+                ErrorCode::Timeout,
+                format!("window '{window_session_id}' was not closed within {timeout_ms} ms"),
+            ));
+        }
+        tokio::time::sleep(POLL_INTERVAL.min(remaining_after)).await;
+    }
 }
 
 async fn wait_until_loaded(

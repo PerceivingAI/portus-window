@@ -12,15 +12,15 @@ agent -> portus-window-cli -> local IPC -> portus-window host -> visible windows
 
 - **`portus-window`**: the host. Owns every visible window, enforces all security boundaries, keeps running between commands.
 - **`portus-window-cli`**: the controller. One invocation sends one bounded JSON request over local IPC.
-- **`portus-window-protocol`**: shared type-safe protocol definitions (protocol v7).
+- **`portus-window-protocol`**: shared type-safe protocol definitions (protocol v8).
 
 Transport is newline-terminated JSON frames over a local Unix domain socket (Linux) or named pipe (Windows). Every active window has one stable identity, `wsess_<32-hex>`, shared by the protocol, the window system, and the internal registry.
 
 ## What agents can do
 
-- **Present content**: open HTTP/HTTPS pages or local images/audio/video, with size, position, workspace, and window state.
-- **Observe**: read live title, URL, load state, and bounded console errors. Capture PNG screenshots or video recordings.
-- **Interact**: run typed DOM actions (wait, click, fill, press keys, assert) against open web windows. No arbitrary JavaScript.
+- **Present content**: open HTTP/HTTPS pages or local images/audio/video, with size, position, workspace, and window state (`--wait-loaded`, `--wait-closed`). Auto-starts the host daemon on demand.
+- **Observe**: read live title, URL, load state, bounded visible page text (`read-text`), and bounded console errors. Capture PNG screenshots or video recordings.
+- **Interact & prompt**: navigate/reload web windows, run typed DOM actions (wait, click, fill, press keys, assert), or show trusted `notify` / `confirm` dialogs to the user. No arbitrary JavaScript.
 - **Control media**: play, pause, seek, and set volume on local audio/video windows.
 - **Arrange the desktop**: focus, resize, move between virtual desktops, minimize/maximize, pin on top. One window or all at once. Reconcile whole layouts declaratively (`apply` / `export`).
 - **Persist and recall**: query closed-window history and runtime configuration.

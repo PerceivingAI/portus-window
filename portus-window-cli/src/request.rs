@@ -10,7 +10,7 @@ use std::io::Read;
 
 pub fn request_for(command: &Commands) -> Result<Request, String> {
     let request = match command {
-        Commands::Ping => Request::ping(),
+        Commands::Ping | Commands::Start => Request::ping(),
         Commands::OpenBatch { file } => {
             let manifest = match file {
                 Some(path) if path.to_str() != Some("-") => std::fs::read_to_string(path)
@@ -341,6 +341,69 @@ pub fn request_for(command: &Commands) -> Result<Request, String> {
                 version: PROTOCOL_VERSION,
                 target: target.clone(),
                 all: *all,
+            }
+        }
+        Commands::Navigate { target, url, .. } => {
+            let normalized = match classify_open_source(url)? {
+                portus_window_protocol::OpenSource::Web { url } => url,
+                portus_window_protocol::OpenSource::LocalMedia { .. } => {
+                    return Err("navigate requires an http:// or https:// URL".to_string());
+                }
+            };
+            Request::Navigate {
+                version: PROTOCOL_VERSION,
+                target: target.clone(),
+                url: normalized,
+            }
+        }
+        Commands::Reload { target, .. } => Request::Reload {
+            version: PROTOCOL_VERSION,
+            target: target.clone(),
+        },
+        Commands::ReadText {
+            target,
+            selector,
+            max_chars,
+        } => Request::ReadText {
+            version: PROTOCOL_VERSION,
+            target: target.clone(),
+            selector: selector.clone(),
+            max_chars: *max_chars as usize,
+        },
+        Commands::Notify {
+            title,
+            message,
+            target,
+        } => {
+            if title.trim().is_empty() || message.trim().is_empty() {
+                return Err("notify requires non-empty --title and --message".to_string());
+            }
+            Request::Notify {
+                version: PROTOCOL_VERSION,
+                title: title.clone(),
+                message: message.clone(),
+                target: target.clone(),
+            }
+        }
+        Commands::Confirm {
+            title,
+            message,
+            approve_label,
+            deny_label,
+            target,
+            confirm_timeout_ms,
+        } => {
+            if title.trim().is_empty() || message.trim().is_empty() {
+                return Err("confirm requires non-empty --title and --message".to_string());
+            }
+            Request::Confirm {
+                version: PROTOCOL_VERSION,
+                title: title.clone(),
+                message: message.clone(),
+                approve_label: approve_label.clone(),
+                deny_label: deny_label.clone(),
+                target: target.clone(),
+                timeout_ms: *confirm_timeout_ms,
             }
         }
     };

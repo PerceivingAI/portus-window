@@ -94,15 +94,24 @@ portus-window-cli export -o backup_layout.json
 
 ### B. Lifecycle & Content Operations
 ```bash
-# Check daemon availability and protocol version:
+# Check daemon availability and protocol version (or start the daemon on demand):
 portus-window-cli ping
+portus-window-cli start
 
-# Open an HTTP/HTTPS URL or an explicitly admitted local media path.
+# Open an HTTP/HTTPS URL or an explicitly admitted local media path (auto-starts daemon if needed):
 # Initial window geometry, state, always-on-top, and workspace may be supplied atomically at creation. Prefer this over opening first and resizing/maximizing afterward when the desired initial state is known:
-portus-window-cli open "<SOURCE>" [--description "<TAG>"] [--profile "<NAME>"] [--wait-loaded] \
+portus-window-cli open "<SOURCE>" [--description "<TAG>"] [--profile "<NAME>"] [--wait-loaded] [--wait-closed] \
   [--width <WIDTH>] [--height <HEIGHT>] [--x <X>] [--y <Y>] \
   [--maximize | --minimize | --restore | --fullscreen] \
   [--always-on-top <true|false>] [--workspace <INDEX_OR_NAME>]
+
+# Navigate or reload an existing ordinary web window:
+portus-window-cli navigate <TARGET> "<URL>" [--wait-loaded]
+portus-window-cli reload <TARGET> [--wait-loaded]
+
+# Show a trusted user notification or confirmation prompt:
+portus-window-cli notify --title "<TITLE>" --message "<MESSAGE>" [--target <TARGET>]
+portus-window-cli confirm --title "<TITLE>" --message "<MESSAGE>" [--approve-label "<LABEL>"] [--deny-label "<LABEL>"] [--target <TARGET>] [--confirm-timeout-ms 60000]
 
 # The state flags are mutually exclusive. Geometry/position options can be combined with a state flag.
 # --fullscreen is native Portus window fullscreen, not HTML/WebKit media fullscreen.
@@ -124,9 +133,10 @@ portus-window-cli list
 # Retrieve live observed status for a single window:
 portus-window-cli status <TARGET>
 
-# Fetch bounded console error logs from web windows:
+# Fetch bounded console error logs or visible page text from web windows:
 portus-window-cli console <TARGET>
 portus-window-cli console --all
+portus-window-cli read-text <TARGET> [--selector "<CSS_SELECTOR>"] [--max-chars 16384]
 
 # Capture hardware-accelerated PNG screenshot:
 portus-window-cli screenshot <TARGET> --out /path/to/capture.png [--overwrite]

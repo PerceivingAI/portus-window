@@ -449,6 +449,166 @@ impl WindowManager {
             .map_err(WindowManagerError::Operation)
     }
 
+    pub fn navigate(&self, target: &str, url: &str) -> Result<ActiveWindow, WindowManagerError> {
+        let (window_session_id, window) = self.window_for_target(target)?;
+        let snapshot = self.registry.lock().status(&window_session_id)?;
+        if snapshot.source_kind != SourceKind::Web
+            || snapshot.content_kind != ContentKind::Web
+            || self.web_video.contains_window(&window_session_id)
+        {
+            return Err(WindowCoreError::Validation(
+                "navigate is supported only for ordinary web windows".to_string(),
+            )
+            .into());
+        }
+        let parsed_url = validate_url(url)?;
+        let normalized_url = parsed_url.to_string();
+        self.registry
+            .lock()
+            .record_page_started(&window_session_id, normalized_url);
+
+        #[cfg(target_os = "linux")]
+        window
+            .with_webview(move |platform_webview| {
+                use webkit2gtk::WebViewExt;
+                platform_webview.inner().load_uri(parsed_url.as_str());
+            })
+            .map_err(|error| WindowManagerError::Operation(error.to_string()))?;
+        #[cfg(not(target_os = "linux"))]
+        window
+            .navigate(parsed_url)
+            .map_err(|error| WindowManagerError::Operation(error.to_string()))?;
+
+        let updated = self.status(&window_session_id)?;
+        self.persistence.sync_async(updated.clone());
+        Ok(updated)
+    }
+
+    pub fn reload(&self, target: &str) -> Result<ActiveWindow, WindowManagerError> {
+        let (window_session_id, window) = self.window_for_target(target)?;
+        let snapshot = self.registry.lock().status(&window_session_id)?;
+        if snapshot.source_kind != SourceKind::Web
+            || snapshot.content_kind != ContentKind::Web
+            || self.web_video.contains_window(&window_session_id)
+        {
+            return Err(WindowCoreError::Validation(
+                "reload is supported only for ordinary web windows".to_string(),
+            )
+            .into());
+        }
+        let current_url = snapshot
+            .current_url
+            .clone()
+            .unwrap_or_else(|| snapshot.requested_source.clone());
+        self.registry
+            .lock()
+            .record_page_started(&window_session_id, current_url);
+        window
+            .reload()
+            .map_err(|error| WindowManagerError::Operation(error.to_string()))?;
+
+        let updated = self.status(&window_session_id)?;
+        self.persistence.sync_async(updated.clone());
+        Ok(updated)
+    }
+
+    pub fn read_text(
+        &self,
+        target: &str,
+        selector: Option<String>,
+        max_chars: usize,
+    ) -> Result<portus_window_protocol::ReadTextResult, WindowManagerError> {
+        if !(1..=portus_window_protocol::MAX_READ_TEXT_CHARS).contains(&max_chars) {
+            return Err(WindowCoreError::Validation(format!(
+                "read-text max_chars must be between 1 and {}",
+                portus_window_protocol::MAX_READ_TEXT_CHARS
+            ))
+            .into());
+        }
+        let normalized_selector = match selector {
+            Some(sel) => {
+                let trimmed = sel.trim();
+                if trimmed.is_empty()
+                    || trimmed.chars().count()
+                        > portus_window_protocol::MAX_INTERACTION_SELECTOR_CHARS
+                {
+                    return Err(WindowCoreError::Validation(format!(
+                        "read-text selector must be between 1 and {} characters",
+                        portus_window_protocol::MAX_INTERACTION_SELECTOR_CHARS
+                    ))
+                    .into());
+                }
+                Some(trimmed.to_string())
+            }
+            None => None,
+        };
+        let (window_session_id, window) = self.window_for_target(target)?;
+        let snapshot = self.registry.lock().status(&window_session_id)?;
+        if snapshot.source_kind != SourceKind::Web
+            || snapshot.content_kind != ContentKind::Web
+            || self.web_video.contains_window(&window_session_id)
+        {
+            return Err(WindowCoreError::Validation(
+                "read-text is supported only for ordinary web windows".to_string(),
+            )
+            .into());
+        }
+        let (text, truncated) = crate::observability::probe_read_text(
+            &window,
+            normalized_selector.as_deref(),
+            max_chars,
+        )
+        .map_err(WindowManagerError::Operation)?;
+        Ok(portus_window_protocol::ReadTextResult {
+            window_session_id,
+            text,
+            truncated,
+            selector: normalized_selector,
+        })
+    }
+
+    pub fn notify(
+        &self,
+        title: &str,
+        message: &str,
+        target: Option<&str>,
+    ) -> Result<portus_window_protocol::NotifyResult, WindowManagerError> {
+        let parent = match target {
+            Some(target) => Some(self.window_for_target(target)?.1),
+            None => None,
+        };
+        Ok(crate::prompt::show_notify(
+            &self.app,
+            parent.as_ref(),
+            title,
+            message,
+        )?)
+    }
+
+    pub fn confirm(
+        &self,
+        title: &str,
+        message: &str,
+        approve_label: Option<&str>,
+        deny_label: Option<&str>,
+        target: Option<&str>,
+        timeout_ms: u64,
+    ) -> Result<portus_window_protocol::ConfirmResult, WindowManagerError> {
+        let parent = match target {
+            Some(target) => Some(self.window_for_target(target)?.1),
+            None => None,
+        };
+        Ok(crate::prompt::show_confirm(
+            &self.app,
+            parent.as_ref(),
+            title,
+            message,
+            approve_label,
+            deny_label,
+            timeout_ms,
+        )?)
+    }
+
     pub fn interact(
         &self,
         target: &str,

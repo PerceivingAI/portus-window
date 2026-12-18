@@ -24,7 +24,7 @@ Portus Window never edits the user's i3 configuration.
 
 The host listens on a per-user Unix domain socket: `$XDG_RUNTIME_DIR/portus-window.socket` (or `/tmp/portus-window-<uid>/portus-window.socket` in a `0700` directory when `XDG_RUNTIME_DIR` is unset). Override it with `PORTUS_WINDOW_SOCKET` (and pass `--socket` or `PORTUS_WINDOW_SOCKET` to `portus-window-cli`).
 
-- Requests and responses are newline-terminated JSON frames, bounded at 64 KB, using protocol v7 only. Older protocol versions are rejected; there is no compatibility parsing.
+- Requests and responses are newline-terminated JSON frames, bounded at 64 KB, using protocol v8 only. Older protocol versions are rejected; there is no compatibility parsing.
 - The socket is created with `0600` permissions and is owned by the launching user.
 - A client that does not finish sending its request frame within five seconds receives a typed timeout error and cannot hold the IPC worker.
 

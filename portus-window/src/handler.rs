@@ -317,6 +317,51 @@ impl CommandHandler for DaemonHandler {
                 }
             }
             Request::AuthSession { action, .. } => handle_auth_session(self, action),
+            Request::Navigate { target, url, .. } => match self.windows.navigate(&target, &url) {
+                Ok(window) => ok(window),
+                Err(error) => manager_error(error),
+            },
+            Request::Reload { target, .. } => match self.windows.reload(&target) {
+                Ok(window) => ok(window),
+                Err(error) => manager_error(error),
+            },
+            Request::ReadText {
+                target,
+                selector,
+                max_chars,
+                ..
+            } => match self.windows.read_text(&target, selector, max_chars) {
+                Ok(result) => ok(result),
+                Err(error) => manager_error(error),
+            },
+            Request::Notify {
+                title,
+                message,
+                target,
+                ..
+            } => match self.windows.notify(&title, &message, target.as_deref()) {
+                Ok(result) => ok(result),
+                Err(error) => manager_error(error),
+            },
+            Request::Confirm {
+                title,
+                message,
+                approve_label,
+                deny_label,
+                target,
+                timeout_ms,
+                ..
+            } => match self.windows.confirm(
+                &title,
+                &message,
+                approve_label.as_deref(),
+                deny_label.as_deref(),
+                target.as_deref(),
+                timeout_ms,
+            ) {
+                Ok(result) => ok(result),
+                Err(error) => manager_error(error),
+            },
         }
     }
 }
@@ -521,6 +566,18 @@ fn manager_error(error: WindowManagerError) -> Response {
         WindowManagerError::WebProfile(error) => {
             Response::error(ErrorCode::Internal, error.to_string())
         }
+        WindowManagerError::Prompt(error) => match error {
+            crate::prompt::PromptError::Validation(message) => {
+                Response::error(ErrorCode::ValidationFailed, message)
+            }
+            crate::prompt::PromptError::Timeout(ms) => Response::error(
+                ErrorCode::Timeout,
+                format!("confirmation prompt timed out after {ms} ms"),
+            ),
+            crate::prompt::PromptError::Operation(message) => {
+                Response::error(ErrorCode::WindowOperationFailed, message)
+            }
+        },
         WindowManagerError::Screenshot(message) => {
             Response::error(ErrorCode::ScreenshotFailed, message)
         }

@@ -2,7 +2,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
-pub const PROTOCOL_VERSION: u16 = 7;
+pub const PROTOCOL_VERSION: u16 = 8;
 pub const MAX_FRAME_BYTES: usize = 64 * 1024;
 pub const MAX_DESCRIPTION_CHARS: usize = 256;
 pub const MAX_TITLE_CHARS: usize = 1_024;
@@ -31,6 +31,13 @@ pub const MAX_WORKSPACE_HISTORY_ENTRIES: usize = 128;
 pub const MAX_STATUS_CONSOLE_BYTES: usize = 16 * 1024;
 pub const MAX_HISTORY_RESULT_BYTES: usize = 48 * 1024;
 pub const MAX_INTERACTION_RESULT_BYTES: usize = 48 * 1024;
+pub const DEFAULT_READ_TEXT_MAX_CHARS: usize = 16_384;
+pub const MAX_READ_TEXT_CHARS: usize = 32_768;
+pub const MAX_PROMPT_TITLE_CHARS: usize = 256;
+pub const MAX_PROMPT_MESSAGE_CHARS: usize = 4_096;
+pub const MAX_PROMPT_LABEL_CHARS: usize = 64;
+pub const DEFAULT_CONFIRM_TIMEOUT_MS: u64 = 60_000;
+pub const MAX_CONFIRM_TIMEOUT_MS: u64 = 600_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -657,6 +664,74 @@ pub enum Request {
         #[serde(default)]
         all: bool,
     },
+    Navigate {
+        version: u16,
+        target: String,
+        url: String,
+    },
+    Reload {
+        version: u16,
+        target: String,
+    },
+    ReadText {
+        version: u16,
+        target: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        selector: Option<String>,
+        #[serde(default = "default_read_text_max_chars")]
+        max_chars: usize,
+    },
+    Notify {
+        version: u16,
+        title: String,
+        message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<String>,
+    },
+    Confirm {
+        version: u16,
+        title: String,
+        message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approve_label: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        deny_label: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<String>,
+        #[serde(default = "default_confirm_timeout_ms")]
+        timeout_ms: u64,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadTextResult {
+    pub window_session_id: String,
+    pub text: String,
+    pub truncated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selector: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NotifyResult {
+    pub presented: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConfirmResult {
+    pub approved: bool,
+    pub dismissed: bool,
+}
+
+fn default_read_text_max_chars() -> usize {
+    DEFAULT_READ_TEXT_MAX_CHARS
+}
+
+fn default_confirm_timeout_ms() -> u64 {
+    DEFAULT_CONFIRM_TIMEOUT_MS
 }
 
 fn default_interaction_timeout_ms() -> u64 {
@@ -695,7 +770,12 @@ impl Request {
             | Self::Tag { version, .. }
             | Self::Focus { version, .. }
             | Self::Resize { version, .. }
-            | Self::Close { version, .. } => *version,
+            | Self::Close { version, .. }
+            | Self::Navigate { version, .. }
+            | Self::Reload { version, .. }
+            | Self::ReadText { version, .. }
+            | Self::Notify { version, .. }
+            | Self::Confirm { version, .. } => *version,
         }
     }
 }

@@ -162,6 +162,89 @@ pub fn probe_console(window: &WebviewWindow) -> Result<(Vec<ConsoleEntry>, bool)
         })?
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadTextProbeResult {
+    ok: bool,
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    truncated: bool,
+    #[serde(default)]
+    error: Option<String>,
+}
+
+pub fn probe_read_text(
+    window: &WebviewWindow,
+    selector: Option<&str>,
+    max_chars: usize,
+) -> Result<(String, bool), String> {
+    const MAX_READ_TEXT_BYTES: usize = 48 * 1024;
+
+    let selector_json = serde_json::to_string(&selector)
+        .map_err(|error| format!("invalid read-text selector: {error}"))?;
+    let script = format!(
+        r#"(() => {{
+  try {{
+    const selector = {selector_json};
+    const maxChars = {max_chars};
+    const root = selector ? document.querySelector(selector) : (document.body || document.documentElement);
+    if (!root) {{
+      return {{ ok: false, text: "", truncated: false, error: "selector not found: " + String(selector) }};
+    }}
+    const raw = typeof root.innerText === "string" ? root.innerText : (root.textContent || "");
+    const truncated = raw.length > maxChars;
+    const text = truncated ? raw.slice(0, maxChars) : raw;
+    return {{ ok: true, text, truncated, error: null }};
+  }} catch (error) {{
+    return {{ ok: false, text: "", truncated: false, error: error && error.message ? String(error.message) : String(error) }};
+  }}
+}})()"#
+    );
+
+    let (sender, receiver) = mpsc::sync_channel(1);
+    window
+        .eval_with_callback(&script, move |raw| {
+            let parsed = serde_json::from_str::<ReadTextProbeResult>(&raw)
+                .map_err(|error| format!("invalid read-text probe result: {error}"))
+                .and_then(|result| {
+                    if !result.ok {
+                        return Err(result
+                            .error
+                            .unwrap_or_else(|| "read-text probe failed".to_string()));
+                    }
+                    let mut text = result.text;
+                    let mut truncated = result.truncated;
+                    if text.chars().count() > max_chars {
+                        text = text.chars().take(max_chars).collect();
+                        truncated = true;
+                    }
+                    if text.len() > MAX_READ_TEXT_BYTES {
+                        let mut end = MAX_READ_TEXT_BYTES;
+                        while end > 0 && !text.is_char_boundary(end) {
+                            end -= 1;
+                        }
+                        text.truncate(end);
+                        truncated = true;
+                    }
+                    Ok((text, truncated))
+                });
+            let _ = sender.send(parsed);
+        })
+        .map_err(|error| format!("could not schedule read-text probe: {error}"))?;
+
+    receiver
+        .recv_timeout(CONSOLE_PROBE_TIMEOUT)
+        .map_err(|error| match error {
+            mpsc::RecvTimeoutError::Timeout => {
+                "read-text probe timed out after 3 seconds".to_string()
+            }
+            mpsc::RecvTimeoutError::Disconnected => {
+                "read-text probe callback disconnected".to_string()
+            }
+        })?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

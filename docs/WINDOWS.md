@@ -24,7 +24,7 @@ The host is a persistent Tauri 2 process containing:
 The host listens on a per-user named pipe `\\.\pipe\portus-window-<user-sid>` protected by a current-user-only DACL and `reject_remote_clients`. Override it with `PORTUS_WINDOW_SOCKET` (and pass `--socket` or `PORTUS_WINDOW_SOCKET` to `portus-window-cli`). A plain filename is normalized to `\\.\pipe\<filename>` automatically.
 
 - The server creates its first pipe instance at startup with `first_pipe_instance(true)`. Each accepted client gets its own async worker task, and the next pipe instance is prepared immediately, so multiple CLI invocations can run concurrently.
-- Requests and responses are newline-terminated JSON frames, bounded at 64 KB, using protocol v7 only. Older protocol versions are rejected; there is no compatibility parsing.
+- Requests and responses are newline-terminated JSON frames, bounded at 64 KB, using protocol v8 only. Older protocol versions are rejected; there is no compatibility parsing.
 - The CLI applies a global IPC timeout (`--timeout-ms`, default 5000 ms).
 
 Every active window has one identity, `wsess_<32 lowercase hex>`. The same value is the protocol identity, the native Tauri window label, and the active registry key. It is generated once per window and never recycled while the host runs. An exact `wsess_...` target never falls through to description, title, or URL matching; a stale ID is simply `target_not_found`.

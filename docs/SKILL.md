@@ -25,7 +25,7 @@ Portus Window exists so an agent can show things to the user: a page, a chart, a
 
 The skill file (`SKILL.md`, installed under `skills/portus-window/`) includes:
 
-- **Platform and transport**: Per-user Unix socket (`$XDG_RUNTIME_DIR/portus-window.socket`) on Linux, per-user named pipe (`\\.\pipe\portus-window-<user-sid>`) on Windows, protocol v7, newline-delimited JSON frames bounded at 64 KB.
+- **Platform and transport**: Per-user Unix socket (`$XDG_RUNTIME_DIR/portus-window.socket`) on Linux, per-user named pipe (`\\.\pipe\portus-window-<user-sid>`) on Windows, protocol v8, newline-delimited JSON frames bounded at 64 KB.
 - **Full command reference**: `ping`, `open`, `apply`/`export`, `interact`, `media`, `screenshot`/`record`, bulk `--all` operations, `history`/`config`, `workspaces`, `auth-session`.
 - **Targeting model**: the `wsess_<32-hex>` identity, selector precedence (exact ID, description tag, title, URL), exact IDs never falling through to fuzzy matching.
 - **Workspace indexing**: 1-based on Windows, 0-based on Linux/X11. Use `workspaces` to discover.

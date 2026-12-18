@@ -1,6 +1,8 @@
 use clap::{Parser, Subcommand};
 use portus_window_protocol::{
-    DEFAULT_INTERACTION_TIMEOUT_MS, MAX_INTERACTION_TIMEOUT_MS, MIN_INTERACTION_TIMEOUT_MS,
+    DEFAULT_CONFIRM_TIMEOUT_MS, DEFAULT_INTERACTION_TIMEOUT_MS, DEFAULT_READ_TEXT_MAX_CHARS,
+    MAX_CONFIRM_TIMEOUT_MS, MAX_INTERACTION_TIMEOUT_MS, MAX_READ_TEXT_CHARS,
+    MIN_INTERACTION_TIMEOUT_MS,
 };
 use std::path::PathBuf;
 
@@ -26,6 +28,12 @@ pub struct Cli {
     )]
     pub timeout_ms: u64,
 
+    #[arg(
+        long,
+        help = "Disable automatic background startup of the portus-window host daemon"
+    )]
+    pub no_autostart: bool,
+
     #[command(subcommand)]
     pub command: Commands,
 }
@@ -34,6 +42,10 @@ pub struct Cli {
 pub enum Commands {
     #[command(about = "Check daemon availability and protocol version")]
     Ping,
+    #[command(
+        about = "Start the portus-window host daemon in the background if not already running"
+    )]
+    Start,
     #[command(about = "Open multiple web or local-media windows from a JSON manifest")]
     OpenBatch {
         #[arg(
@@ -58,6 +70,11 @@ pub enum Commands {
             help = "Wait until initial page load settles before returning status"
         )]
         wait_loaded: bool,
+        #[arg(
+            long,
+            help = "Wait until the opened window is closed by the user (or until --timeout-ms expires)"
+        )]
+        wait_closed: bool,
         #[arg(
             long,
             help = "Set initial window width in pixels (can be combined with height, position, and state)"
@@ -301,6 +318,73 @@ pub enum Commands {
         target: Option<String>,
         #[arg(long, conflicts_with = "target", help = "Close all active windows")]
         all: bool,
+    },
+    #[command(about = "Navigate an existing web window to a new HTTP/HTTPS URL")]
+    Navigate {
+        #[arg(help = "Target window ID, title, or URL substring")]
+        target: String,
+        #[arg(help = "Destination HTTP or HTTPS URL")]
+        url: String,
+        #[arg(
+            long,
+            help = "Wait until the new page load settles before returning status"
+        )]
+        wait_loaded: bool,
+    },
+    #[command(about = "Reload an existing web window")]
+    Reload {
+        #[arg(help = "Target window ID, title, or URL substring")]
+        target: String,
+        #[arg(
+            long,
+            help = "Wait until the reloaded page settles before returning status"
+        )]
+        wait_loaded: bool,
+    },
+    #[command(
+        about = "Read bounded visible text from an open web window without taking a screenshot"
+    )]
+    ReadText {
+        #[arg(help = "Target window ID, title, or URL substring")]
+        target: String,
+        #[arg(long, help = "Optional CSS selector scoping the text extraction")]
+        selector: Option<String>,
+        #[arg(
+            long,
+            default_value_t = DEFAULT_READ_TEXT_MAX_CHARS as u32,
+            value_parser = clap::value_parser!(u32).range(1..=(MAX_READ_TEXT_CHARS as i64)),
+            help = "Maximum number of characters to return (1..=32768)"
+        )]
+        max_chars: u32,
+    },
+    #[command(about = "Display a non-blocking trusted notification dialog to the user")]
+    Notify {
+        #[arg(long, help = "Notification title")]
+        title: String,
+        #[arg(long, help = "Notification message body")]
+        message: String,
+        #[arg(long, help = "Optional target window to center the dialog over")]
+        target: Option<String>,
+    },
+    #[command(about = "Display a trusted confirmation dialog and wait for the user's decision")]
+    Confirm {
+        #[arg(long, help = "Confirmation dialog title")]
+        title: String,
+        #[arg(long, help = "Confirmation dialog message body")]
+        message: String,
+        #[arg(long, help = "Custom label for the approve button (default: Approve)")]
+        approve_label: Option<String>,
+        #[arg(long, help = "Custom label for the deny button (default: Cancel)")]
+        deny_label: Option<String>,
+        #[arg(long, help = "Optional target window to center the dialog over")]
+        target: Option<String>,
+        #[arg(
+            long,
+            default_value_t = DEFAULT_CONFIRM_TIMEOUT_MS,
+            value_parser = clap::value_parser!(u64).range(100..=MAX_CONFIRM_TIMEOUT_MS),
+            help = "Maximum time in milliseconds to wait for a user decision (100..=600000)"
+        )]
+        confirm_timeout_ms: u64,
     },
 }
 

@@ -7,6 +7,7 @@ pub mod linux_webkit;
 pub mod media;
 pub mod media_runtime;
 pub mod observability;
+pub mod prompt;
 pub mod recording;
 pub mod screenshot;
 pub mod tauri_window;
