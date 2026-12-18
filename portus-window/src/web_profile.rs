@@ -404,6 +404,10 @@ fn secure_private_directory(_path: &Path) -> Result<(), WebProfileError> {
     Ok(())
 }
 
+fn default_data_directory_under(base_dir: &Path) -> PathBuf {
+    base_dir.join("portus-window").join(WEB_PROFILE_DIR_NAME)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -514,8 +518,4 @@ mod tests {
         assert!(!dir.path().join(PROFILES_DIR_NAME).exists());
         assert!(!dir.path().join(AUTH_SESSION_PROFILE_DIR_NAME).exists());
     }
-}
-
-fn default_data_directory_under(base_dir: &Path) -> PathBuf {
-    base_dir.join("portus-window").join(WEB_PROFILE_DIR_NAME)
 }

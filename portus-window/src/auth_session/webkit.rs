@@ -354,11 +354,20 @@ fn install_cookie(window: &WebviewWindow, cookie: &BrokeredCookie) -> Result<(),
 }
 
 #[cfg(not(target_os = "linux"))]
-fn install_cookie(
-    _window: &WebviewWindow,
-    _cookie: &BrokeredCookie,
-) -> Result<(), AuthWebKitError> {
-    Ok(())
+fn install_cookie(window: &WebviewWindow, cookie: &BrokeredCookie) -> Result<(), AuthWebKitError> {
+    let mut builder = tauri::webview::Cookie::build((cookie.name.clone(), cookie.value.clone()))
+        .domain(cookie.domain.clone())
+        .path(cookie.path.clone())
+        .secure(cookie.secure)
+        .http_only(cookie.http_only);
+    if let Some(expires_unix) = cookie.expires_unix {
+        if let Ok(expires) = time::OffsetDateTime::from_unix_timestamp(expires_unix) {
+            builder = builder.expires(expires);
+        }
+    }
+    window
+        .set_cookie(builder.build())
+        .map_err(|error| AuthWebKitError::CookieOperation(error.to_string()))
 }
 
 #[cfg(target_os = "linux")]
@@ -394,6 +403,12 @@ fn delete_cookie(window: &WebviewWindow, cookie: &AppliedCookie) -> Result<(), A
 }
 
 #[cfg(not(target_os = "linux"))]
-fn delete_cookie(_window: &WebviewWindow, _cookie: &AppliedCookie) -> Result<(), AuthWebKitError> {
-    Ok(())
+fn delete_cookie(window: &WebviewWindow, cookie: &AppliedCookie) -> Result<(), AuthWebKitError> {
+    let cookie_obj = tauri::webview::Cookie::build((cookie.name.clone(), ""))
+        .domain(cookie.domain.clone())
+        .path(cookie.path.clone())
+        .build();
+    window
+        .delete_cookie(cookie_obj)
+        .map_err(|error| AuthWebKitError::CookieOperation(error.to_string()))
 }
