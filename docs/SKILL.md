@@ -16,9 +16,9 @@ Without the skill, the agent may not know the app exists. With it, showing conte
 
 Portus Window exists so an agent can show things to the user: a page, a chart, a video, a document, and then verify what was shown. The skill packages that into four abilities:
 
-- **present**: open web pages, local media, or managed YouTube in real desktop windows;
-- **verify**: screenshots, live titles/URLs/console state, video recordings;
-- **interact**: typed DOM actions (fill forms, click, wait, assert) inside windows it opened;
+- **present**: open web pages, local media, sandboxed local documents (Markdown, self-contained HTML mockups/dashboards, SVG charts/diagrams, PDF), or managed YouTube in real desktop windows;
+- **verify**: screenshots, bounded visible text (`read-text`), live titles/URLs/console state, video recordings;
+- **interact & prompt**: navigate/reload web windows, run typed DOM actions (fill forms, click, wait, assert), or display trusted `notify` / `confirm` dialogs;
 - **arrange**: apply and export whole multi-window layouts, move windows across desktops, control playback, one window or all.
 
 ## What the skill contains
@@ -26,7 +26,7 @@ Portus Window exists so an agent can show things to the user: a page, a chart, a
 The skill file (`SKILL.md`, installed under `skills/portus-window/`) includes:
 
 - **Platform and transport**: Per-user Unix socket (`$XDG_RUNTIME_DIR/portus-window.socket`) on Linux, per-user named pipe (`\\.\pipe\portus-window-<user-sid>`) on Windows, protocol v8, newline-delimited JSON frames bounded at 64 KB.
-- **Full command reference**: `ping`, `open`, `apply`/`export`, `interact`, `media`, `screenshot`/`record`, bulk `--all` operations, `history`/`config`, `workspaces`, `auth-session`.
+- **Full command reference**: `ping`, `start`, `open` (`--wait-loaded`, `--wait-closed`), `navigate`/`reload`, `read-text`, `notify`/`confirm`, `apply`/`export`, `interact`, `media`, `screenshot`/`record`, bulk `--all` operations, `history`/`config`, `workspaces`, `auth-session`.
 - **Targeting model**: the `wsess_<32-hex>` identity, selector precedence (exact ID, description tag, title, URL), exact IDs never falling through to fuzzy matching.
 - **Workspace indexing**: 1-based on Windows, 0-based on Linux/X11. Use `workspaces` to discover.
 - **Exit codes**: eight typed codes (`0` success through `7` internal error) for deterministic failure handling.

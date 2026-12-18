@@ -1,6 +1,6 @@
 ---
 name: portus-window
-description: Control Portus Window (portus-window-cli) to visually present web pages and local media, run lightweight DOM interactions, capture screenshots and video recordings, manage bulk window state (--all), isolated persistent profiles, declarative workspace specs (apply / export), and inspect authentication status on Linux/X11 and Windows.
+description: Control Portus Window (portus-window-cli) to visually present web pages, local media, and sandboxed local documents (Markdown, self-contained HTML mockups/dashboards, SVG diagrams/charts, PDF), navigate/reload/read-text on web windows, run lightweight DOM interactions, capture screenshots and video recordings, show trusted notify/confirm prompts, manage bulk window state (--all), isolated persistent profiles, and declarative workspace specs (apply / export) on Linux/X11 and Windows.
 version: 0.2.0
 author: PerceivingAI
 license: Apache-2.0
@@ -266,7 +266,12 @@ Always use `portus-window-cli workspaces` to inspect the available catalog befor
 - `--maximize`, `--minimize`, `--restore`, and `--fullscreen` are mutually exclusive within a single `open` or `resize` command.
 - `resize` requires either a target or `--all`, plus at least one geometry/state operation.
 - `interact` is for ordinary web windows only. Do not use it for local-media playback.
-- Local media must be opened as a filesystem path; `file://` URLs are rejected.
+- Local media and documents must be opened as a filesystem path; `file://` URLs are rejected.
+- **Reports, GUI mockups, diagrams, and charts**: Open local `.md`, `.svg`, `.html`, and `.pdf` files directly with `portus-window-cli open <PATH>` instead of starting a temporary HTTP server.
+- **Static-only local HTML rule**: Local `.html` files are served under a strict sandbox CSP (`script-src 'none'; connect-src 'none'`). Always make local `.html` files **self-contained** using inline `<style>` CSS, inline `<svg>`, and `data:` images — do **not** include `<script>` tags or external CDN links (such as Chart.js, Tailwind CDN, or Google Fonts), as they will be blocked. Use a local `http://127.0.0.1:<port>` server only when client-side JavaScript interactivity is required.
+- **Prefer `read-text` over `screenshot`** when you only need visible text from an open web window.
+- **Human-in-the-loop**: Use `open --wait-closed` to pause until the user closes a preview, or `notify` / `confirm` for trusted user dialogs.
+- **Daemon startup**: `open`, `open-batch`, `apply`, `notify`, and `confirm` auto-start `portus-window` if it is not running (pass `--no-autostart` to disable, or run `portus-window-cli start` explicitly).
 - For local video, the Portus-owned controls are authoritative: the video surface toggles play/pause, the custom bar provides play/pause, seek, mute/volume, and fullscreen, and controls auto-hide after 2 seconds while playing. Do not rely on native browser media controls.
 
 ### J. Configuration & Persistent History

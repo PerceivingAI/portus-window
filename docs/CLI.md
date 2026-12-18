@@ -67,6 +67,8 @@ portus-window-cli open-batch windows.json
 
 `open` returns the new window's `window_session_id`. Media commands apply to local media windows only, not to YouTube or other web video.
 
+Local `.md`, `.svg`, `.html`, and `.pdf` files are served over per-window sandboxed tokens (no `file://`). Local `.html` files run under a strict static-only CSP (`script-src 'none'; connect-src 'none'`), so GUI mockups and data dashboards should be self-contained using inline `<style>` CSS, inline `<svg>`, and `data:` images; use `http://127.0.0.1:<port>` if client-side JavaScript interactivity is needed.
+
 ## Declarative layouts (`apply` / `export`)
 
 Apply an entire multi-window environment idempotently in one call. `--prune` closes active windows that are absent from the specification.
