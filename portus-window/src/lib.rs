@@ -21,8 +21,8 @@ pub use auth_session::{
 pub use database::DatabaseService;
 pub use handler::{CommandHandler, DaemonHandler};
 pub use ipc::{
-    bind_listener, handle_connection, read_frame, serve, FrameReadError, PlatformListener,
-    SocketCleanup, default_ipc_path,
+    bind_listener, default_ipc_path, handle_connection, read_frame, serve, FrameReadError,
+    PlatformListener, SocketCleanup,
 };
 pub use media::MediaAuthority;
 pub use tauri_window::WindowManager;

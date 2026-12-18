@@ -113,33 +113,38 @@ impl AuthConsentController {
         let nav_token = token.clone();
         let nav_window_id = target_window_session_id.clone();
 
-        let dialog = WebviewWindowBuilder::new(&self.app, label, WebviewUrl::App("index.html".into()))
-            .title("Portus Window — Browser Session Permission")
-            .inner_size(CONSENT_DIALOG_WIDTH, CONSENT_DIALOG_HEIGHT)
-            .resizable(false)
-            .minimizable(false)
-            .maximizable(false)
-            .always_on_top(true)
-            .focused(false)
-            .visible(false)
-            .initialization_script(&script)
-            .on_navigation(move |url| {
-                if let Some((decision_token, approve)) = consent_navigation_decision(url) {
-                    if decision_token == nav_token {
-                        if let Some(controller) = nav_controller.upgrade() {
-                            controller.decide_for_window(&decision_token, &nav_window_id, approve);
+        let dialog =
+            WebviewWindowBuilder::new(&self.app, label, WebviewUrl::App("index.html".into()))
+                .title("Portus Window — Browser Session Permission")
+                .inner_size(CONSENT_DIALOG_WIDTH, CONSENT_DIALOG_HEIGHT)
+                .resizable(false)
+                .minimizable(false)
+                .maximizable(false)
+                .always_on_top(true)
+                .focused(false)
+                .visible(false)
+                .initialization_script(&script)
+                .on_navigation(move |url| {
+                    if let Some((decision_token, approve)) = consent_navigation_decision(url) {
+                        if decision_token == nav_token {
+                            if let Some(controller) = nav_controller.upgrade() {
+                                controller.decide_for_window(
+                                    &decision_token,
+                                    &nav_window_id,
+                                    approve,
+                                );
+                            }
                         }
+                        return false;
                     }
-                    return false;
-                }
-                is_trusted_consent_app_url(url)
-            })
-            .on_new_window(|_, _| NewWindowResponse::Deny)
-            .build()
-            .map_err(|error| {
-                self.remove_record(&token);
-                AuthConsentError::Window(error.to_string())
-            })?;
+                    is_trusted_consent_app_url(url)
+                })
+                .on_new_window(|_, _| NewWindowResponse::Deny)
+                .build()
+                .map_err(|error| {
+                    self.remove_record(&token);
+                    AuthConsentError::Window(error.to_string())
+                })?;
 
         configure_platform_dialog_hints(&dialog, &parent);
         position_dialog_over_parent(&dialog, &parent);
@@ -147,7 +152,10 @@ impl AuthConsentController {
         let event_controller = Arc::downgrade(self);
         let event_token = token.clone();
         dialog.on_window_event(move |event| {
-            if matches!(event, WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed) {
+            if matches!(
+                event,
+                WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed
+            ) {
                 if let Some(controller) = event_controller.upgrade() {
                     controller.cancel_if_pending(&event_token);
                 }

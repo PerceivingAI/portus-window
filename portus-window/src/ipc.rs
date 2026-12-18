@@ -114,7 +114,10 @@ pub fn bind_listener(path: &Path) -> io::Result<PlatformListener> {
                             ));
                         }
                         if metadata.permissions().mode() & 0o077 != 0 {
-                            std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
+                            std::fs::set_permissions(
+                                parent,
+                                std::fs::Permissions::from_mode(0o700),
+                            )?;
                         }
                     }
                 }
@@ -172,7 +175,7 @@ fn create_named_pipe_server(
     use std::ffi::c_void;
     use tokio::net::windows::named_pipe::ServerOptions;
     use windows::core::PCWSTR;
-    use windows::Win32::Foundation::{HLOCAL, LocalFree};
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
     use windows::Win32::Security::Authorization::{
         ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
     };
@@ -349,10 +352,11 @@ pub async fn handle_connection<S: AsyncReadExt + AsyncWriteExt + Unpin>(
     mut stream: S,
     handler: Arc<impl CommandHandler + 'static>,
 ) -> io::Result<()> {
-    let frame_result = match tokio::time::timeout(IPC_FRAME_READ_TIMEOUT, read_frame(&mut stream)).await {
-        Ok(result) => result,
-        Err(_) => Err(FrameReadError::Timeout),
-    };
+    let frame_result =
+        match tokio::time::timeout(IPC_FRAME_READ_TIMEOUT, read_frame(&mut stream)).await {
+            Ok(result) => result,
+            Err(_) => Err(FrameReadError::Timeout),
+        };
     let response = match frame_result {
         Ok(frame) => {
             let handler = Arc::clone(&handler);
@@ -401,7 +405,10 @@ pub async fn handle_connection<S: AsyncReadExt + AsyncWriteExt + Unpin>(
                 let resp = tokio::task::spawn_blocking(move || process_frame(&frame, &handler))
                     .await
                     .unwrap_or_else(|error| {
-                        Response::error(ErrorCode::Internal, format!("handler task failed: {error}"))
+                        Response::error(
+                            ErrorCode::Internal,
+                            format!("handler task failed: {error}"),
+                        )
                     });
                 (resp, false)
             }

@@ -1,11 +1,11 @@
 use portus_window::{
     auth_session::{AuthenticatedSessionBroker, AuthenticatedSessionWebKit},
-    bind_listener,
+    bind_listener, default_ipc_path,
     media::MEDIA_SCHEME,
     serve,
     workspace::WorkspaceService,
     AuthConsentController, AuthenticatedSessionAuthority, DaemonHandler, DatabaseService,
-    MediaAuthority, SocketCleanup, WebProfile, WebVideoAuthority, WindowManager, default_ipc_path,
+    MediaAuthority, SocketCleanup, WebProfile, WebVideoAuthority, WindowManager,
 };
 use std::path::PathBuf;
 use std::sync::Arc;

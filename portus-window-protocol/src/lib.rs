@@ -875,7 +875,7 @@ pub fn default_ipc_path() -> std::path::PathBuf {
 pub fn current_user_sid() -> std::io::Result<String> {
     use std::ffi::c_void;
     use windows::core::PWSTR;
-    use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
+    use windows::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, HLOCAL};
     use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
     use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
     use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
@@ -923,7 +923,7 @@ pub fn verify_windows_handle_owned_by_current_user(
 ) -> std::io::Result<()> {
     use std::ffi::c_void;
     use windows::core::PWSTR;
-    use windows::Win32::Foundation::{HANDLE, HLOCAL, LocalFree};
+    use windows::Win32::Foundation::{LocalFree, HANDLE, HLOCAL};
     use windows::Win32::Security::Authorization::{
         ConvertSidToStringSidW, GetSecurityInfo, SE_KERNEL_OBJECT,
     };
