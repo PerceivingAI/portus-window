@@ -410,9 +410,7 @@ fn authorized_cookie_hosts(grant: &PendingAuthGrant) -> Vec<String> {
     let mut hosts = Vec::new();
     for domain in &grant.cookie_domains {
         hosts.push(domain.clone());
-        if grant.bundle == AuthSiteBundle::YouTube {
-            hosts.push(format!(".{domain}"));
-        }
+        hosts.push(format!(".{domain}"));
     }
     hosts.sort();
     hosts.dedup();

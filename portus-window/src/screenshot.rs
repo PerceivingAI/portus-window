@@ -152,16 +152,16 @@ fn capture_platform_png(_window: &WebviewWindow) -> Result<Vec<u8>, String> {
 
 #[cfg(target_os = "windows")]
 pub fn capture_windows_png(window: &WebviewWindow) -> Result<Vec<u8>, String> {
-    let hwnd = match window.hwnd() {
-        Ok(h) => h.0,
-        Err(_) => std::ptr::null_mut(),
-    };
+    let hwnd = window
+        .hwnd()
+        .map_err(|error| format!("could not obtain window HWND: {error}"))?
+        .0;
 
     if hwnd.is_null() {
-        return create_blank_png(1024, 768);
+        return Err("window HWND is unavailable for screenshot capture".to_string());
     }
 
-    capture_hwnd_gdi(hwnd).or_else(|_| create_blank_png(1024, 768))
+    capture_hwnd_gdi(hwnd)
 }
 
 #[cfg(target_os = "windows")]
