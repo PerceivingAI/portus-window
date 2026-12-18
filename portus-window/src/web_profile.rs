@@ -35,12 +35,12 @@ impl WebProfile {
                     "PORTUS_WINDOW_DATA_DIR must be an absolute path".to_string(),
                 ));
             }
-            return Self::open(directory.join("portus-window"));
+            return Self::open(default_data_directory_under(&directory));
         }
         let local_dir = dirs::data_local_dir().ok_or_else(|| {
             WebProfileError::Storage("could not resolve local data directory".to_string())
         })?;
-        Self::open(local_dir.join("portus-window"))
+        Self::open(default_data_directory_under(&local_dir))
     }
 
     pub fn open(data_directory: PathBuf) -> Result<Self, WebProfileError> {
@@ -496,4 +496,26 @@ mod tests {
             Err(WebProfileError::Validation(_))
         ));
     }
+
+    #[test]
+    fn default_layout_keeps_all_profile_directories_inside_portus_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = WebProfile::open(default_data_directory_under(dir.path())).unwrap();
+        let app_root = dir.path().join("portus-window");
+        assert_eq!(
+            profile.data_directory(),
+            app_root.join(WEB_PROFILE_DIR_NAME)
+        );
+        assert_eq!(profile.profiles_root, app_root.join(PROFILES_DIR_NAME));
+        assert_eq!(
+            profile.auth_session_root,
+            app_root.join(AUTH_SESSION_PROFILE_DIR_NAME)
+        );
+        assert!(!dir.path().join(PROFILES_DIR_NAME).exists());
+        assert!(!dir.path().join(AUTH_SESSION_PROFILE_DIR_NAME).exists());
+    }
+}
+
+fn default_data_directory_under(base_dir: &Path) -> PathBuf {
+    base_dir.join("portus-window").join(WEB_PROFILE_DIR_NAME)
 }
