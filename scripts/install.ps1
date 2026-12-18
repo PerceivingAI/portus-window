@@ -1,4 +1,8 @@
-﻿$ErrorActionPreference = "Stop"
+﻿param(
+    [switch]$SkipFfmpeg
+)
+
+$ErrorActionPreference = "Stop"
 $Repo = "PerceivingAI/portus-window"
 $InstallDir = "$env:LOCALAPPDATA\Programs\PortusWindow"
 $SkillsDir = "$env:USERPROFILE\.claude\skills\portus-window"
@@ -93,6 +97,34 @@ if (Test-Path "$InstallDir\skills\portus-window") {
     Copy-Item -Path "$InstallDir\skills\portus-window\*" -Destination $AgentsSkillsDir -Recurse -Force
     Copy-Item -Path "$InstallDir\skills\portus-window\*" -Destination $CodexSkillsDir -Recurse -Force
     Write-Host "✓ Agent skill installed to $SkillsDir" -ForegroundColor Green
+}
+
+# Optional ffmpeg check for window video recording
+$SystemFfmpeg = Get-Command ffmpeg -ErrorAction SilentlyContinue
+if ($SystemFfmpeg) {
+    Write-Host "✓ Found system ffmpeg ($($SystemFfmpeg.Source))" -ForegroundColor Green
+} elseif (-not $SkipFfmpeg) {
+    Write-Host ""
+    Write-Host "Optional dependency: ffmpeg was not found on your PATH." -ForegroundColor Yellow
+    Write-Host "ffmpeg is optional for Portus Window, but required if you want to record window video (portus-window-cli record)."
+    $Answer = ""
+    try {
+        $Answer = Read-Host "Install ffmpeg now via winget? [Y/n]"
+    } catch {
+        $Answer = "n"
+    }
+    if ([string]::IsNullOrWhiteSpace($Answer) -or $Answer -match '^[Yy]') {
+        if (Get-Command winget -ErrorAction SilentlyContinue) {
+            try {
+                winget install --id Gyan.FFmpeg -e --accept-package-agreements --accept-source-agreements
+            } catch {
+                Write-Host "Warning: ffmpeg installation via winget failed: $($_.Exception.Message)" -ForegroundColor Yellow
+                Write-Host "You can install it later with: winget install --id Gyan.FFmpeg -e"
+            }
+        } else {
+            Write-Host "winget is not available. Install ffmpeg manually and add it to PATH to enable window recording." -ForegroundColor Yellow
+        }
+    }
 }
 
 Write-Host "`n✓ Portus Window installation complete!" -ForegroundColor Green

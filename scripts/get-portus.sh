@@ -4,6 +4,13 @@ set -euo pipefail
 REPO="PerceivingAI/portus-window"
 INSTALL_DIR="${INSTALL_DIR:-$HOME/.local/bin}"
 SKILLS_DIR="${HOME}/.claude/skills/portus-window"
+SKIP_FFMPEG="${PORTUS_SKIP_FFMPEG:-0}"
+
+for arg in "$@"; do
+    case "$arg" in
+        --no-ffmpeg) SKIP_FFMPEG=1 ;;
+    esac
+done
 
 echo "==> Installing Portus Window for Linux..."
 
@@ -84,6 +91,36 @@ if [[ -d "$TEMP_DIR/skills/portus-window" ]]; then
     cp -r "$TEMP_DIR/skills/portus-window/"* "${HOME}/.agents/skills/portus-window/"
     cp -r "$TEMP_DIR/skills/portus-window/"* "${HOME}/.codex/skills/portus-window/"
     echo "✓ Agent skill installed to $SKILLS_DIR"
+fi
+
+if command -v ffmpeg >/dev/null 2>&1; then
+    echo "✓ Found system ffmpeg ($(command -v ffmpeg))"
+elif [[ "$SKIP_FFMPEG" != "1" ]]; then
+    echo ""
+    echo "Optional dependency: ffmpeg was not found on your PATH."
+    echo "ffmpeg is optional for Portus Window, but required if you want to record window video (portus-window-cli record)."
+    INSTALL_FFMPEG="y"
+    if [[ -r /dev/tty ]]; then
+        read -r -p "Install ffmpeg now using your system package manager? [Y/n] " REPLY </dev/tty || REPLY="n"
+        if [[ "$REPLY" =~ ^[Nn]$ ]]; then
+            INSTALL_FFMPEG="n"
+        fi
+    else
+        INSTALL_FFMPEG="n"
+    fi
+    if [[ "$INSTALL_FFMPEG" == "y" ]]; then
+        if command -v apt-get >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y ffmpeg
+        elif command -v dnf >/dev/null 2>&1; then
+            sudo dnf install -y ffmpeg
+        elif command -v pacman >/dev/null 2>&1; then
+            sudo pacman -Sy --noconfirm ffmpeg
+        elif command -v zypper >/dev/null 2>&1; then
+            sudo zypper install -y ffmpeg
+        else
+            echo "Could not detect a supported package manager. Install ffmpeg manually to enable window recording."
+        fi
+    fi
 fi
 
 echo ""

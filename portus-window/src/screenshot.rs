@@ -7,6 +7,10 @@ const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 const MAX_SCREENSHOT_PNG_BYTES: usize = 64 * 1024 * 1024;
 const MAX_SCREENSHOT_DECODED_BYTES: usize = 256 * 1024 * 1024;
 
+pub(crate) fn capture_png_bytes(window: &WebviewWindow) -> Result<Vec<u8>, String> {
+    capture_platform_png(window)
+}
+
 pub fn capture(
     window: &WebviewWindow,
     window_session_id: &str,

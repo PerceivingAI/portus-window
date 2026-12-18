@@ -1,6 +1,6 @@
 mod authority;
 mod broker;
-mod consent;
+pub(crate) mod consent;
 mod domain;
 mod webkit;
 

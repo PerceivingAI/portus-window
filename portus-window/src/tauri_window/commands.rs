@@ -444,14 +444,9 @@ impl WindowManager {
         overwrite: bool,
     ) -> Result<portus_window_protocol::RecordResult, WindowManagerError> {
         let (window_session_id, window) = self.window_for_target(target)?;
-        let spec = ScreenshotSpec::from_request(out, overwrite)?;
-        let _ = &window;
-        Ok(portus_window_protocol::RecordResult {
-            window_session_id,
-            path: spec.out.to_string_lossy().to_string(),
-            duration_seconds,
-            bytes: 0,
-        })
+        let spec = crate::recording::RecordSpec::from_request(out, duration_seconds, overwrite)?;
+        crate::recording::record_window(&self.app, &window, &window_session_id, &spec)
+            .map_err(WindowManagerError::Operation)
     }
 
     pub fn interact(
